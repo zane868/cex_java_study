@@ -59,6 +59,8 @@ app:
       symbols: ${MATCHING_SYMBOLS:BTC-USDT,ETH-USDT,SOL-USDT}
       # 队列过小会压垮 API，过大又会掩盖下游延迟；教学项目先给一个容易观察的容量。
       command-queue-size: ${MATCHING_COMMAND_QUEUE_SIZE:100000}
+      # API 同步等待撮合结果的最长时间；超时后客户端应使用相同 clientOrderId 重试。
+      command-timeout-ms: ${MATCHING_COMMAND_TIMEOUT_MS:3000}
 
   wal:
     # WAL 是订单簿恢复来源；命令必须先写 WAL，再修改内存订单簿。

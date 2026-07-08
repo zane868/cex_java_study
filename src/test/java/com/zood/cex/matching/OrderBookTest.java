@@ -59,6 +59,34 @@ class OrderBookTest {
     }
 
     @Test
+    void duplicateClientOrderIdReturnsOriginalOrderWithoutRestingTwice() {
+        TradingPairMatchingService service = new TradingPairMatchingService("ETH-USDT");
+        OrderRequest request = OrderRequest.limitBuy("client-1", "alice", "ETH-USDT", bd("3000"), bd("2"));
+
+        MatchResult first = service.submit(request);
+        MatchResult duplicate = service.submit(request);
+
+        assertEquals(first.order().orderId(), duplicate.order().orderId());
+        assertTrue(duplicate.trades().isEmpty());
+        OrderBookSnapshot snapshot = service.snapshot(10);
+        assertEquals(1, snapshot.bids().size());
+        assertEquals(bd("2"), snapshot.bids().getFirst().quantity());
+    }
+
+    @Test
+    void duplicateClientOrderIdDoesNotPublishAcceptedEventTwice() {
+        List<OrderEvent> events = new ArrayList<>();
+        TradingPairMatchingService service = new TradingPairMatchingService("ETH-USDT", events::add);
+        OrderRequest request = OrderRequest.limitBuy("client-1", "alice", "ETH-USDT", bd("3000"), bd("2"));
+
+        service.submit(request);
+        service.submit(request);
+
+        assertEquals(1, events.size());
+        assertEquals(OrderEventType.ORDER_ACCEPTED, events.getFirst().type());
+    }
+
+    @Test
     void matchesByPriceThenTimePriority() {
         TradingPairMatchingService service = new TradingPairMatchingService("BTC-USDT");
 

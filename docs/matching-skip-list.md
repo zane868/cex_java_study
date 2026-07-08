@@ -178,6 +178,26 @@ src/test/java/com/zood/cex/matching/SkipListPriceLevelIndexTest.java
 
 ## 10. 注意事项
 
-当前教学实现为了便于阅读，`OrderBook` 外层方法使用 `synchronized` 串行化。
+当前实现已经把“订单簿并发控制”从 `OrderBook synchronized` 升级为更贴近真实交易系统的单交易对 actor 模型。
 
-真实交易所通常会按交易对分片，每个热门交易对一个单线程撮合器。这样可以避免对订单簿做复杂并发写，保证撮合结果确定、WAL 回放结果一致。
+具体做法：
+
+```text
+HTTP 多线程请求
+  -> SpotMatchingService 按 symbol 找到 SymbolEngine
+  -> 每个 SymbolEngine 一个单线程队列
+  -> 队列内串行执行下单 / 撤单 / 改单 / snapshot
+  -> TradingPairMatchingService 写 WAL、调用 OrderBook 撮合、发布事件
+```
+
+这样 `OrderBook` 本身不需要加锁，它只被所属交易对的 engine 线程访问。好处是：
+
+- 撮合顺序由队列顺序决定，结果确定。
+- WAL 写入顺序和订单簿变更顺序一致。
+- 快照读取也进入同一队列，不会读到一半修改中的盘口。
+- 不同交易对可以并行运行，互不阻塞。
+- `symbol:userId:clientOrderId` 具备下单幂等能力，客户端重试不会重复挂单。
+- 可以通过 `/api/matching/engines` 观察每个 symbol engine 的队列积压、处理数量、拒绝数量、失败数量、p50/p95/p99 延迟和健康状态。
+- API 同步等待撮合结果有超时边界；超时后客户端使用相同 `clientOrderId` 重试，而不是生成新的订单号。
+
+真实交易所通常会继续把热门交易对拆成独立进程或独立分片，例如 `BTC-USDT`、`ETH-USDT`、`SOL-USDT` 分别由不同撮合器负责。这个项目当前已经具备单进程内按交易对分片的教学版结构，并且暴露了基础运行指标。下一步生产化重点会是：命令持久化确认、队列积压告警、下游事件幂等和跨进程分片部署。

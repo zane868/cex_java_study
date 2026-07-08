@@ -28,6 +28,7 @@ public final class OrderBook {
     private final PriceLevelIndex bids;
     private final PriceLevelIndex asks;
     private final Map<Long, Order> openOrders = new HashMap<>();
+    private final Map<String, Order> ordersByClientOrderKey = new HashMap<>();
 
     public OrderBook(String symbol) {
         this(symbol, OrderBookIndexType.SKIP_LIST);
@@ -68,9 +69,19 @@ public final class OrderBook {
         return indexType;
     }
 
-    public synchronized MatchResult submit(OrderRequest request) {
+    public MatchResult submit(OrderRequest request) {
+        return submit(request, false);
+    }
+
+    private MatchResult submit(OrderRequest request, boolean replaceExistingClientOrder) {
         if (!symbol.equals(request.symbol())) {
             throw new IllegalArgumentException("request symbol does not match this order book");
+        }
+
+        String clientOrderKey = clientOrderKey(request);
+        Order existingOrder = ordersByClientOrderKey.get(clientOrderKey);
+        if (existingOrder != null && !replaceExistingClientOrder) {
+            return new MatchResult(existingOrder, List.of());
         }
 
         Order taker = new Order(
@@ -79,6 +90,7 @@ public final class OrderBook {
                 request,
                 Instant.now(clock)
         );
+        ordersByClientOrderKey.put(clientOrderKey, taker);
 
         if (request.timeInForce() == OrderTimeInForce.POST_ONLY && canCross(taker)) {
             taker.reject();
@@ -106,7 +118,7 @@ public final class OrderBook {
         return new MatchResult(taker, List.copyOf(trades));
     }
 
-    public synchronized Optional<MatchResult> modify(ModifyOrderRequest request) {
+    public Optional<MatchResult> modify(ModifyOrderRequest request) {
         Order existing = openOrders.get(request.orderId());
         if (existing == null || !existing.userId().equals(request.userId()) || !existing.symbol().equals(request.symbol())) {
             return Optional.empty();
@@ -124,10 +136,10 @@ public final class OrderBook {
                 request.newQuantity(),
                 existing.allowExternalLiquidity()
         );
-        return Optional.of(submit(replacement));
+        return Optional.of(submit(replacement, true));
     }
 
-    public synchronized Optional<Order> cancel(long orderId) {
+    public Optional<Order> cancel(long orderId) {
         Order order = openOrders.remove(orderId);
         if (order == null) {
             return Optional.empty();
@@ -137,7 +149,7 @@ public final class OrderBook {
         return Optional.of(order);
     }
 
-    public synchronized OrderBookSnapshot snapshot(int depth) {
+    public OrderBookSnapshot snapshot(int depth) {
         return new OrderBookSnapshot(
                 symbol,
                 levels(bids, depth),
@@ -145,11 +157,18 @@ public final class OrderBook {
         );
     }
 
-    public synchronized Optional<Order> findOpenOrder(long orderId) {
+    public Optional<Order> findOpenOrder(long orderId) {
         return Optional.ofNullable(openOrders.get(orderId));
     }
 
-    public synchronized void restRemaining(Order order) {
+    public Optional<Order> findByClientOrder(OrderRequest request) {
+        if (!symbol.equals(request.symbol())) {
+            throw new IllegalArgumentException("request symbol does not match this order book");
+        }
+        return Optional.ofNullable(ordersByClientOrderKey.get(clientOrderKey(request)));
+    }
+
+    public void restRemaining(Order order) {
         if (order.remainingQuantity().signum() <= 0 || order.type() != OrderType.LIMIT || order.timeInForce() != OrderTimeInForce.GTC) {
             return;
         }
@@ -278,5 +297,9 @@ public final class OrderBook {
             case SKIP_LIST -> new SkipListPriceLevelIndex(comparator);
             case RED_BLACK_TREE -> new TreePriceLevelIndex(comparator);
         };
+    }
+
+    private String clientOrderKey(OrderRequest request) {
+        return request.symbol() + ":" + request.userId() + ":" + request.clientOrderId();
     }
 }

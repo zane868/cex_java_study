@@ -81,6 +81,10 @@ public final class TradingPairMatchingService {
 
     public MatchResult submit(OrderRequest request) {
         OrderRequest effectiveRequest = marketMakerGateway == null ? request.withoutExternalLiquidity() : request;
+        Optional<Order> existingOrder = orderBook.findByClientOrder(effectiveRequest);
+        if (existingOrder.isPresent()) {
+            return new MatchResult(existingOrder.get(), List.of());
+        }
         writeAheadLog.appendSubmit(effectiveRequest);
         MatchResult result = orderBook.submit(effectiveRequest);
         eventPublisher.publish(OrderEvent.orderAccepted(result.order()));

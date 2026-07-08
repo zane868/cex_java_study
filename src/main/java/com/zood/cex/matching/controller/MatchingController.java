@@ -6,14 +6,18 @@ import com.zood.cex.matching.domain.OrderTimeInForce;
 import com.zood.cex.matching.domain.OrderType;
 import com.zood.cex.matching.domain.Side;
 import com.zood.cex.matching.domain.Trade;
+import com.zood.cex.matching.engine.SymbolEngineStats;
+import com.zood.cex.matching.service.MatchingCommandTimeoutException;
 import com.zood.cex.matching.service.SpotMatchingService;
 import com.zood.cex.matching.vo.BookLevel;
 import com.zood.cex.matching.vo.MatchResult;
 import com.zood.cex.matching.vo.OrderBookSnapshot;
 import com.zood.cex.matching.vo.OrderRequest;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -72,6 +76,11 @@ public final class MatchingController {
         return new MarketPushConfigResponse(wukongImWebsocketUrl, marketDepthChannel);
     }
 
+    @GetMapping("/matching/engines")
+    public List<SymbolEngineStats> matchingEngines() {
+        return matchingService.engineStats();
+    }
+
     @PostMapping("/orders")
     public OrderSubmitResponse submitOrder(@RequestBody SubmitOrderPayload payload, Authentication authentication) {
         String userId = authentication != null && authentication.getPrincipal() instanceof SupabaseUserPrincipal principal
@@ -101,6 +110,15 @@ public final class MatchingController {
         Optional<Order> canceled = matchingService.cancel(symbol, orderId);
         return canceled.map(order -> ResponseEntity.ok(OrderResponse.from(order)))
                 .orElseGet(() -> ResponseEntity.notFound().build());
+    }
+
+    @ExceptionHandler(MatchingCommandTimeoutException.class)
+    public ResponseEntity<ErrorResponse> matchingCommandTimeout(MatchingCommandTimeoutException exception) {
+        return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT)
+                .body(new ErrorResponse("MATCHING_TIMEOUT", exception.getMessage()));
+    }
+
+    public record ErrorResponse(String code, String message) {
     }
 
     public record HealthResponse(String status, String service, Instant time) {

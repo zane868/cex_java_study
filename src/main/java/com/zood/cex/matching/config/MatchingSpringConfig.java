@@ -2,18 +2,27 @@ package com.zood.cex.matching.config;
 
 import com.zood.cex.matching.service.SpotMatchingService;
 import com.zood.cex.matching.vo.OrderRequest;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 import java.math.BigDecimal;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.List;
 
 @Configuration
 public class MatchingSpringConfig {
     @Bean
-    public SpotMatchingService spotMatchingService() {
-        SpotMatchingService service = new SpotMatchingService();
+    public SpotMatchingService spotMatchingService(
+            @Value("${app.matching.engine.command-queue-size:100000}") int commandQueueSize,
+            @Value("${app.matching.engine.command-timeout-ms:3000}") long commandTimeoutMs,
+            @Value("${app.matching.engine.symbols:BTC-USDT,ETH-USDT,SOL-USDT}") String symbols
+    ) {
+        SpotMatchingService service = new SpotMatchingService(commandQueueSize, Duration.ofMillis(commandTimeoutMs));
+        service.startSymbols(configuredSymbols(symbols));
         seedEthUsdt(service);
         return service;
     }
@@ -47,5 +56,13 @@ public class MatchingSpringConfig {
 
     private static BigDecimal bd(String value) {
         return new BigDecimal(value);
+    }
+
+    private static List<String> configuredSymbols(String symbols) {
+        return Arrays.stream(symbols.split(","))
+                .map(String::trim)
+                .filter(symbol -> !symbol.isBlank())
+                .map(String::toUpperCase)
+                .toList();
     }
 }

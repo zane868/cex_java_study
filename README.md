@@ -117,9 +117,13 @@ WUKONGIM_WS_URL=wss://im.zood.work/ws
 
 - Supabase GitHub 登录后端鉴权。
 - 单交易对串行撮合器 `SymbolEngine`。
+- HTTP 并发请求按 symbol 进入单交易对 actor 队列，`OrderBook` 不再依赖方法级锁。
+- 撮合线程运行指标：队列积压、剩余容量、处理数、拒绝数、失败数、最近处理耗时、p50/p95/p99 延迟和健康状态。
+- 撮合命令同步等待超时，超时后客户端用同一个 `clientOrderId` 安全重试。
 - 跳表订单簿 `SkipListPriceLevelIndex`。
 - 限价单、市价单、GTC、IOC、FOK、POST_ONLY。
 - 价格优先、时间优先撮合。
+- `clientOrderId` 下单幂等，避免浏览器/网关重试造成重复挂单。
 - 部分成交、完全成交、撤单、改单。
 - WAL 记录下单/撤单/改单/外部市商事件，支持重启恢复。
 - PostgreSQL 订单、成交、订单事件、Outbox 表。
@@ -278,6 +282,51 @@ SOL-USDT -> 一个独立撮合器
 
 `SpotMatchingService` 是轻量多交易对路由层，适合教学、本地测试和管理后台。生产里的热门交易对更适合直接部署 `TradingPairMatchingService`。
 
+当前项目已经把真实交易所常用的“单交易对单线程撮合”落进了主链路：
+
+```text
+HTTP 多线程请求
+  -> SpotMatchingService
+  -> SymbolEngine(ETH-USDT) / SymbolEngine(BTC-USDT) / ...
+  -> TradingPairMatchingService
+  -> OrderBook
+```
+
+也就是说，订单簿不再靠 `synchronized` 做粗粒度保护，而是靠 symbol engine 的队列保证同一个交易对内顺序执行。不同交易对可以并行，单个交易对内部保持确定顺序。
+
+同一个 `symbol:userId:clientOrderId` 重复提交时，撮合器会返回原订单，不会再次入簿。这是交易 API 很重要的幂等语义：客户端超时后可以安全重试同一笔请求，而不是意外挂出两笔同价同量订单。
+
+可以通过接口观察每个撮合分片：
+
+```bash
+curl http://localhost:12306/api/matching/engines
+```
+
+重点字段：
+
+```text
+queueSize                 当前排队命令数
+queueCapacity             队列总容量
+remainingQueueCapacity    队列剩余容量
+queueUtilizationBps       队列使用率，单位 bps，10000 = 100%
+maxObservedQueueSize      启动以来观察到的最大队列水位
+submittedTasks            已入队任务数
+processedTasks            已处理任务数
+rejectedTasks             队列满、symbol 错误、engine 停止等拒绝数
+failedTasks               执行异常数
+lastTaskDurationMicros    最近一次任务耗时
+averageTaskDurationMicros 平均任务耗时
+maxTaskDurationMicros     最大任务耗时
+p50TaskDurationMicros     最近窗口 p50 耗时
+p95TaskDurationMicros     最近窗口 p95 耗时
+p99TaskDurationMicros     最近窗口 p99 耗时
+healthStatus              OK / BUSY / DEGRADED / STOPPED
+healthReasons             非 OK 状态原因
+lastProcessedAt           最近一次处理时间
+```
+
+`MATCHING_COMMAND_TIMEOUT_MS` 控制 API 等待撮合结果的最长时间。超时不代表命令一定失败，可能只是队列正在处理或撮合线程短暂变慢，所以真实客户端应该用相同 `clientOrderId` 重试，依赖幂等语义收敛到同一笔订单。
+
 ### 8. WAL、Outbox 和 RabbitMQ
 
 教学版链路：
@@ -348,6 +397,7 @@ hot_wallet_addresses.encryption_key_version
 | `GET` | `/api/market/snapshot?symbol=ETH-USDT&depth=10` | 盘口快照 |
 | `GET` | `/api/market/trades?symbol=ETH-USDT` | 最近成交 |
 | `GET` | `/api/market/push-config` | WuKongIM 行情推送配置 |
+| `GET` | `/api/matching/engines` | 单交易对撮合线程运行状态 |
 | `POST` | `/api/orders` | 提交限价单或市价单 |
 | `POST` | `/api/orders/{orderId}/cancel` | 撤单 |
 | `GET` | `/api/assets/wallets` | 当前登录用户资产和充值地址 |

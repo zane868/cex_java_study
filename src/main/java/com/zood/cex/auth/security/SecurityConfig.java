@@ -23,6 +23,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/api/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/health", "/api/market/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/matching/engines").permitAll()
                         .anyRequest().authenticated()
                 )
                 .addFilterBefore(supabaseAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
