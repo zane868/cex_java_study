@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="420" viewBox="0 0 920 420" role="img" aria-labelledby="title desc">
+  <title id="title">订单簿结构</title>
+  <desc id="desc">买盘和卖盘分别使用跳表维护价格档，同价位内使用 FIFO 队列维护订单。</desc>
+  <defs>
+    <style>
+      .bg { fill: #0b0f14; }
+      .panel { fill: #111820; stroke: #2b3139; stroke-width: 1.5; }
+      .buy { fill: #0f2a22; stroke: #17e6a1; }
+      .sell { fill: #2d1720; stroke: #f6465d; }
+      .node { fill: #18222e; stroke: #596579; }
+      .text { fill: #e6edf3; font: 16px Arial, sans-serif; }
+      .muted { fill: #9aa4b2; font: 13px Arial, sans-serif; }
+      .small { fill: #c8d1dc; font: 12px Arial, sans-serif; }
+      .arrow { stroke: #9aa4b2; stroke-width: 2; marker-end: url(#arrow); }
+    </style>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L0,6 L9,3 z" fill="#9aa4b2" />
+    </marker>
+  </defs>
+  <rect class="bg" width="920" height="420" rx="16" />
+  <text x="36" y="42" class="text">交易对订单簿：价格档用跳表，同价位用 FIFO 队列</text>
+  <rect x="36" y="70" width="400" height="300" rx="12" class="panel" />
+  <rect x="484" y="70" width="400" height="300" rx="12" class="panel" />
+  <text x="64" y="108" class="text">买盘 Bids</text>
+  <text x="64" y="132" class="muted">价格高的排前面</text>
+  <text x="512" y="108" class="text">卖盘 Asks</text>
+  <text x="512" y="132" class="muted">价格低的排前面</text>
+  <rect x="64" y="165" width="115" height="46" rx="8" class="buy" />
+  <rect x="64" y="225" width="115" height="46" rx="8" class="buy" />
+  <rect x="64" y="285" width="115" height="46" rx="8" class="buy" />
+  <text x="83" y="193" class="text">3418.4</text>
+  <text x="83" y="253" class="text">3417.9</text>
+  <text x="83" y="313" class="text">3417.2</text>
+  <line x1="179" y1="188" x2="218" y2="188" class="arrow" />
+  <line x1="179" y1="248" x2="218" y2="248" class="arrow" />
+  <line x1="179" y1="308" x2="218" y2="308" class="arrow" />
+  <rect x="230" y="168" width="54" height="40" rx="6" class="node" />
+  <rect x="292" y="168" width="54" height="40" rx="6" class="node" />
+  <rect x="230" y="228" width="54" height="40" rx="6" class="node" />
+  <rect x="292" y="228" width="54" height="40" rx="6" class="node" />
+  <rect x="230" y="288" width="54" height="40" rx="6" class="node" />
+  <text x="239" y="193" class="small">B#1</text>
+  <text x="301" y="193" class="small">B#2</text>
+  <text x="239" y="253" class="small">B#3</text>
+  <text x="301" y="253" class="small">B#4</text>
+  <text x="239" y="313" class="small">B#5</text>
+  <text x="230" y="350" class="muted">同价位按进入顺序成交</text>
+  <rect x="512" y="165" width="115" height="46" rx="8" class="sell" />
+  <rect x="512" y="225" width="115" height="46" rx="8" class="sell" />
+  <rect x="512" y="285" width="115" height="46" rx="8" class="sell" />
+  <text x="531" y="193" class="text">3419.1</text>
+  <text x="531" y="253" class="text">3419.5</text>
+  <text x="531" y="313" class="text">3420.1</text>
+  <line x1="627" y1="188" x2="666" y2="188" class="arrow" />
+  <line x1="627" y1="248" x2="666" y2="248" class="arrow" />
+  <line x1="627" y1="308" x2="666" y2="308" class="arrow" />
+  <rect x="678" y="168" width="54" height="40" rx="6" class="node" />
+  <rect x="740" y="168" width="54" height="40" rx="6" class="node" />
+  <rect x="678" y="228" width="54" height="40" rx="6" class="node" />
+  <rect x="740" y="228" width="54" height="40" rx="6" class="node" />
+  <rect x="678" y="288" width="54" height="40" rx="6" class="node" />
+  <text x="687" y="193" class="small">S#1</text>
+  <text x="749" y="193" class="small">S#2</text>
+  <text x="687" y="253" class="small">S#3</text>
+  <text x="749" y="253" class="small">S#4</text>
+  <text x="687" y="313" class="small">S#5</text>
+</svg>

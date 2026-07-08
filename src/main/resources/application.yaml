@@ -1,0 +1,162 @@
+server:
+  # 教学项目默认跑在 12306，方便前端、本地接口文档和回调地址统一记忆。
+  port: ${SERVER_PORT:12306}
+
+spring:
+  application:
+    # 应用名会出现在日志、监控和消息消费标识里，用业务项目名方便排查问题。
+    name: youtiao-cex
+
+  # PostgreSQL 负责保存用户、资产账户、热钱包地址、撮合事件等核心业务数据。
+  # 这里连接 Supabase PostgreSQL；本地教学演示可直接使用默认值，部署时用环境变量覆盖。
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://db.gmfuorleragagsqbkajh.supabase.co:5432/postgres?sslmode=require}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:TJYGq4AqPnMc8tzUhsFBC8te2Z98HYfKVJ}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      # CEX 教学项目并发不高，连接池不需要太大；后续压测后再调整。
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:10}
+      minimum-idle: ${DB_POOL_MIN_IDLE:2}
+      connection-timeout: ${DB_CONNECTION_TIMEOUT_MS:30000}
+
+  # RabbitMQ 用来承接撮合服务产生的异步事件：
+  # 1. 下单撮合成功后发布订单事件；
+  # 2. 消费端异步写入 PostgreSQL；
+  # 3. 后续还可以扩展成通知、风控、行情推送等业务订阅。
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+    virtual-host: ${RABBITMQ_VIRTUAL_HOST:/}
+    # Publisher Confirm 用来确认 RabbitMQ 已经接收消息，是 Outbox Worker 标记 SENT 的依据。
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    listener:
+      simple:
+        # 手动确认可以避免“消息处理失败但队列已经删除”的教学坑。
+        acknowledge-mode: manual
+        # 教学阶段先单消费者，便于观察日志顺序；要提升吞吐再加并发。
+        concurrency: ${RABBITMQ_LISTENER_CONCURRENCY:1}
+        max-concurrency: ${RABBITMQ_LISTENER_MAX_CONCURRENCY:4}
+        retry:
+          enabled: true
+          max-attempts: ${RABBITMQ_RETRY_MAX_ATTEMPTS:3}
+          initial-interval: ${RABBITMQ_RETRY_INITIAL_INTERVAL_MS:1000}
+
+app:
+  schema-migration:
+    # 项目内置 SchemaMigrationRunner 会按 V1/V2/... 顺序执行 db/migration 下的 SQL。
+    # 教学环境默认打开；如果只想连接一套已经迁移好的库，可以用 SCHEMA_MIGRATION_ENABLED=false 关闭。
+    enabled: ${SCHEMA_MIGRATION_ENABLED:true}
+
+  matching:
+    # 默认交易对用于本地 main 方法、接口演示和没有指定 symbol 的教学案例。
+    default-symbol: ${MATCHING_DEFAULT_SYMBOL:BTC-USDT}
+    engine:
+      # 每个 symbol 一个单线程撮合器，保持订单簿状态机确定性。
+      symbols: ${MATCHING_SYMBOLS:BTC-USDT,ETH-USDT,SOL-USDT}
+      # 队列过小会压垮 API，过大又会掩盖下游延迟；教学项目先给一个容易观察的容量。
+      command-queue-size: ${MATCHING_COMMAND_QUEUE_SIZE:100000}
+
+  wal:
+    # WAL 是订单簿恢复来源；命令必须先写 WAL，再修改内存订单簿。
+    dir: ${MATCHING_WAL_DIR:./data/wal}
+    segment-size-mb: ${MATCHING_WAL_SEGMENT_SIZE_MB:512}
+    flush-interval-ms: ${MATCHING_WAL_FLUSH_INTERVAL_MS:1}
+    group-commit-size: ${MATCHING_WAL_GROUP_COMMIT_SIZE:512}
+
+  snapshot:
+    # Snapshot 不是状态真相，只是为了减少启动时需要 replay 的 WAL 数量。
+    dir: ${MATCHING_SNAPSHOT_DIR:./data/snapshot}
+    interval-seconds: ${MATCHING_SNAPSHOT_INTERVAL_SECONDS:300}
+    command-count-threshold: ${MATCHING_SNAPSHOT_COMMAND_COUNT_THRESHOLD:1000000}
+
+  rabbitmq:
+    # 撮合域 exchange：所有订单撮合事件先进入这里，再按 routing-key 分发给不同队列。
+    matching-exchange: ${RABBITMQ_MATCHING_EXCHANGE:youtiao.cex.matching}
+    # 订单事件 routing-key：成交、部分成交、撤单等事件统一从这条业务通道发出。
+    order-events-routing-key: ${RABBITMQ_ORDER_EVENTS_ROUTING_KEY:matching.order-events}
+    # 订单事件落库队列：消费者读取后写入 matching_order_events，作为教学版事件流水。
+    order-events-queue: ${RABBITMQ_ORDER_EVENTS_QUEUE:youtiao.cex.matching.order-events.postgres}
+    # 死信 exchange/queue：消费失败超过重试次数后进入这里，方便课堂演示异常补偿。
+    dead-letter-exchange: ${RABBITMQ_DEAD_LETTER_EXCHANGE:youtiao.cex.dead-letter}
+    dead-letter-queue: ${RABBITMQ_DEAD_LETTER_QUEUE:youtiao.cex.dead-letter.matching}
+
+  market-maker:
+    # 教学 MVP 默认使用 Mock 市商：内部订单簿先撮合，剩余流动性才会尝试路由到这里。
+    enabled: ${MARKET_MAKER_ENABLED:true}
+    default-strategy: ${MARKET_MAKER_ROUTING_STRATEGY:BEST_PRICE}
+    quote-ttl-ms: ${MARKET_MAKER_QUOTE_TTL_MS:1000}
+    max-slippage-bps: ${MARKET_MAKER_MAX_SLIPPAGE_BPS:50}
+    adapters:
+      mock:
+        market-maker-id: ${MOCK_MARKET_MAKER_ID:mock-mm}
+        enabled: ${MOCK_MARKET_MAKER_ENABLED:true}
+        timeout-ms: ${MOCK_MARKET_MAKER_TIMEOUT_MS:500}
+
+  oauth:
+    # OAuth 只负责第三方授权 URL 生成；真正登录态、用户绑定和风控校验在 auth 业务层处理。
+    github:
+      client-id: ${GITHUB_CLIENT_ID:}
+      client-secret: ${GITHUB_CLIENT_SECRET:}
+      redirect-uri: ${GITHUB_REDIRECT_URI:http://localhost:8080/api/auth/oauth/github/callback}
+    google:
+      client-id: ${GOOGLE_CLIENT_ID:}
+      client-secret: ${GOOGLE_CLIENT_SECRET:}
+      redirect-uri: ${GOOGLE_REDIRECT_URI:http://localhost:8080/api/auth/oauth/google/callback}
+
+  supabase:
+    # 前端登录使用 Supabase Auth；后端只信任这里配置的 issuer/JWKS。
+    project-ref: ${SUPABASE_PROJECT_REF:gmfuorleragagsqbkajh}
+    url: ${SUPABASE_URL:https://gmfuorleragagsqbkajh.supabase.co}
+    jwt-issuer: ${SUPABASE_JWT_ISSUER:https://gmfuorleragagsqbkajh.supabase.co/auth/v1}
+    jwks-url: ${SUPABASE_JWKS_URL:https://gmfuorleragagsqbkajh.supabase.co/auth/v1/.well-known/jwks.json}
+
+  wallet:
+    # 托管钱包私钥加密密钥，必须是 32 字节随机数的 Base64。
+    # 教学本地不配置时会用 project-ref 派生开发密钥；生产环境务必设置 WALLET_AES_KEY_BASE64。
+    # 生成示例：openssl rand -base64 32
+    aes-key-base64: ${WALLET_AES_KEY_BASE64:}
+    # 密钥版本写入 hot_wallet_addresses.encryption_key_version，后续轮换 AES key 时用来区分老密文。
+    key-version: ${WALLET_AES_KEY_VERSION:dev-v1}
+
+  chain-scanner:
+    # 扫链开关默认关闭，避免没有 RPC Key 时影响课堂启动；需要真扫链时打开。
+    enabled: ${CHAIN_SCANNER_ENABLED:false}
+    # EVM Sepolia JSON-RPC 地址，例如 Alchemy/Infura/自建节点 URL。
+    evm-sepolia-rpc-url: ${EVM_SEPOLIA_RPC_URL:https://sepolia.infura.io/v3/8dafdf9551b94b3fa20f0761aa235535}
+    # Base Sepolia 也是 EVM 链，地址/私钥生成逻辑完全复用；只需要单独配置 RPC 和可选测试 USDT 合约。
+    evm-base-sepolia-rpc-url: ${EVM_BASE_SEPOLIA_RPC_URL:https://base-sepolia.infura.io/v3/8dafdf9551b94b3fa20f0761aa235535}
+    # 只扫描已经过 N 个确认的区块，降低链重组导致重复处理的概率。
+    required-confirmations: ${CHAIN_SCANNER_REQUIRED_CONFIRMATIONS:3}
+    # 每轮最多扫多少个区块；课堂演示小一点方便观察日志和数据库变化。
+    max-blocks-per-run: ${CHAIN_SCANNER_MAX_BLOCKS_PER_RUN:20}
+    # 第一次启动没有 cursor 时，往前回看多少个已确认区块，避免错过刚刚发生的测试充值。
+    bootstrap-lookback-blocks: ${CHAIN_SCANNER_BOOTSTRAP_LOOKBACK_BLOCKS:120}
+    # Sepolia 上的测试 USDT/ERC20 合约地址；不配置时只扫 ETH 原生转账。
+    evm-sepolia-usdt-contract: ${EVM_SEPOLIA_USDT_CONTRACT:}
+    evm-sepolia-usdt-decimals: ${EVM_SEPOLIA_USDT_DECIMALS:6}
+    # Base Sepolia 上的测试 USDT/ERC20 合约地址；不配置时只扫 ETH 原生转账。
+    evm-base-sepolia-usdt-contract: ${EVM_BASE_SEPOLIA_USDT_CONTRACT:}
+    evm-base-sepolia-usdt-decimals: ${EVM_BASE_SEPOLIA_USDT_DECIMALS:6}
+    # Solana Devnet 公共 RPC 可直接课堂演示；生产/高频扫描建议换成独立 RPC，避免公共节点限流。
+    solana-devnet-rpc-url: ${SOLANA_DEVNET_RPC_URL:https://api.devnet.solana.com}
+    # 每次按地址最多拉多少条签名；调大能补更长停机窗口，但公共 RPC 更容易被限流。
+    solana-signature-page-limit: ${SOLANA_SIGNATURE_PAGE_LIMIT:50}
+    # 单个地址最多翻几页签名，防止课堂环境里某个地址历史太多拖慢整轮扫描。
+    solana-max-pages-per-address: ${SOLANA_MAX_PAGES_PER_ADDRESS:5}
+    # Tron Nile 的 TronGrid API 根地址；生产高频场景建议换成独立节点或付费 TronGrid Key。
+    tron-nile-api-url: ${TRON_NILE_API_URL:https://nile.trongrid.io}
+    # TronGrid API Key，可选；公共测试网不填也能课堂演示，但容易遇到限流。
+    tron-api-key: ${TRONGRID_API_KEY:${TRON_GRID_API_KEY:}}
+    # TronGrid v1 单页最多 200 条；教学项目默认小一点，便于观察分页和 cursor。
+    tron-transaction-page-limit: ${TRON_TRANSACTION_PAGE_LIMIT:50}
+    tron-max-pages-per-address: ${TRON_MAX_PAGES_PER_ADDRESS:5}
+    poll-interval-ms: ${CHAIN_SCANNER_POLL_INTERVAL_MS:15000}
+
+  wukongim:
+    # WuKongIM WebSocket 客户端地址。浏览器页面直接订阅行情频道。
+    websocket-url: ${WUKONGIM_WS_URL:wss://im.zood.work/ws}
+    market-depth-channel: ${WUKONGIM_MARKET_DEPTH_CHANNEL:market.ETH-USDT.depth.20}

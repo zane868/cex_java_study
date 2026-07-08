@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="390" viewBox="0 0 920 390" role="img" aria-labelledby="title desc">
+  <title id="title">撮合流程</title>
+  <desc id="desc">新订单先做 TIF 检查，再从对手盘最优价位开始逐笔撮合，剩余数量按规则入簿、取消或路由外部市商。</desc>
+  <defs>
+    <style>
+      .bg { fill: #0b0f14; }
+      .box { fill: #111820; stroke: #2b3139; stroke-width: 1.5; }
+      .check { fill: #1b2432; stroke: #f0b90b; stroke-width: 1.5; }
+      .done { fill: #102820; stroke: #17e6a1; stroke-width: 1.5; }
+      .text { fill: #e6edf3; font: 15px Arial, sans-serif; }
+      .small { fill: #9aa4b2; font: 12px Arial, sans-serif; }
+      .arrow { stroke: #9aa4b2; stroke-width: 2; marker-end: url(#arrow); }
+    </style>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L0,6 L9,3 z" fill="#9aa4b2" />
+    </marker>
+  </defs>
+  <rect class="bg" width="920" height="390" rx="16" />
+  <text x="36" y="42" class="text">撮合主流程</text>
+  <rect x="48" y="82" width="145" height="68" rx="10" class="box" />
+  <text x="77" y="112" class="text">新订单</text>
+  <text x="66" y="133" class="small">BUY / SELL</text>
+  <line x1="193" y1="116" x2="246" y2="116" class="arrow" />
+  <rect x="252" y="82" width="150" height="68" rx="10" class="check" />
+  <text x="285" y="112" class="text">TIF 检查</text>
+  <text x="270" y="133" class="small">FOK / IOC / PostOnly</text>
+  <line x1="402" y1="116" x2="455" y2="116" class="arrow" />
+  <rect x="461" y="82" width="170" height="68" rx="10" class="box" />
+  <text x="492" y="112" class="text">取对手最优价</text>
+  <text x="484" y="133" class="small">跳表 firstEntry()</text>
+  <line x1="631" y1="116" x2="684" y2="116" class="arrow" />
+  <rect x="690" y="82" width="170" height="68" rx="10" class="box" />
+  <text x="726" y="112" class="text">同价 FIFO</text>
+  <text x="713" y="133" class="small">逐个 maker 成交</text>
+  <line x1="775" y1="150" x2="775" y2="202" class="arrow" />
+  <rect x="690" y="208" width="170" height="68" rx="10" class="check" />
+  <text x="719" y="238" class="text">数量是否剩余</text>
+  <text x="724" y="259" class="small">remainingQuantity</text>
+  <line x1="690" y1="242" x2="637" y2="242" class="arrow" />
+  <rect x="461" y="208" width="170" height="68" rx="10" class="done" />
+  <text x="505" y="238" class="text">生成成交</text>
+  <text x="488" y="259" class="small">Trade + 订单状态</text>
+  <line x1="546" y1="276" x2="546" y2="318" class="arrow" />
+  <rect x="461" y="324" width="170" height="46" rx="10" class="box" />
+  <text x="493" y="352" class="text">发布事件 / WAL</text>
+  <line x1="690" y1="276" x2="637" y2="324" class="arrow" />
+  <rect x="48" y="220" width="145" height="56" rx="10" class="done" />
+  <text x="83" y="246" class="text">入簿</text>
+  <text x="70" y="265" class="small">GTC 限价剩余</text>
+  <rect x="252" y="220" width="150" height="56" rx="10" class="box" />
+  <text x="294" y="246" class="text">取消</text>
+  <text x="276" y="265" class="small">IOC / 市价剩余</text>
+  <line x1="690" y1="242" x2="402" y2="242" class="arrow" />
+  <line x1="252" y1="248" x2="193" y2="248" class="arrow" />
+</svg>

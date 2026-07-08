@@ -1,0 +1,15 @@
+package com.zood.cex.matching.domain;
+
+public enum OrderStatus {
+    NEW,
+    PARTIALLY_FILLED_INTERNAL,
+    ROUTING_EXTERNAL,
+    PARTIALLY_FILLED_EXTERNAL,
+    EXTERNAL_REJECTED,
+    EXTERNAL_TIMEOUT,
+    PARTIALLY_FILLED,
+    FILLED,
+    CANCELED,
+    REJECTED,
+    FAILED
+}

@@ -1,0 +1,24 @@
+{
+  "language": "Solidity",
+  "sources": {
+    "ClaimableUSDT.sol": {
+      "content": "// SPDX-License-Identifier: MIT\npragma solidity ^0.8.24;\n\n/// @title ClaimableUSDT\n/// @notice 教学项目测试 USDT：用户可以在测试网上自助 claim，方便演示充值、扫链和入账。\n/// @dev 这不是生产稳定币合约。生产环境需要审计、权限治理、铸币上限和更完整的风控。\ncontract ClaimableUSDT {\n    string public constant name = \"Youtiao Claimable USDT\";\n    string public constant symbol = \"USDT\";\n    uint8 public constant decimals = 6;\n\n    address public owner;\n    uint256 public totalSupply;\n    uint256 public claimAmount = 1_000 * 10 ** decimals;\n    uint256 public claimCooldown = 24 hours;\n\n    mapping(address => uint256) public balanceOf;\n    mapping(address => mapping(address => uint256)) public allowance;\n    mapping(address => uint256) public lastClaimedAt;\n\n    event Transfer(address indexed from, address indexed to, uint256 value);\n    event Approval(address indexed holder, address indexed spender, uint256 value);\n    event Claimed(address indexed account, uint256 amount, uint256 nextClaimAt);\n    event ClaimRuleUpdated(uint256 claimAmount, uint256 claimCooldown);\n    event OwnerTransferred(address indexed previousOwner, address indexed nextOwner);\n\n    modifier onlyOwner() {\n        require(msg.sender == owner, \"ONLY_OWNER\");\n        _;\n    }\n\n    constructor() {\n        owner = msg.sender;\n        emit OwnerTransferred(address(0), msg.sender);\n    }\n\n    /// @notice 用户给自己 claim 测试 USDT，用于前端教学和链上充值测试。\n    function claim() external {\n        _claimTo(msg.sender);\n    }\n\n    /// @notice 给指定地址 claim，方便课堂里直接给某个充值地址打测试币。\n    function claimTo(address account) external {\n        _claimTo(account);\n    }\n\n    /// @notice owner 可调整每次领取数量和冷却时间，便于不同课堂演示节奏。\n    function setClaimRule(uint256 nextClaimAmount, uint256 nextClaimCooldown) external onlyOwner {\n        require(nextClaimAmount > 0, \"CLAIM_AMOUNT_ZERO\");\n        claimAmount = nextClaimAmount;\n        claimCooldown = nextClaimCooldown;\n        emit ClaimRuleUpdated(nextClaimAmount, nextClaimCooldown);\n    }\n\n    /// @notice owner 后门 mint 仅用于教学初始化，不建议在真实资产合约里保留。\n    function ownerMint(address account, uint256 amount) external onlyOwner {\n        _mint(account, amount);\n    }\n\n    function transferOwnership(address nextOwner) external onlyOwner {\n        require(nextOwner != address(0), \"OWNER_ZERO\");\n        emit OwnerTransferred(owner, nextOwner);\n        owner = nextOwner;\n    }\n\n    function transfer(address to, uint256 amount) external returns (bool) {\n        _transfer(msg.sender, to, amount);\n        return true;\n    }\n\n    function approve(address spender, uint256 amount) external returns (bool) {\n        allowance[msg.sender][spender] = amount;\n        emit Approval(msg.sender, spender, amount);\n        return true;\n    }\n\n    function transferFrom(address from, address to, uint256 amount) external returns (bool) {\n        uint256 currentAllowance = allowance[from][msg.sender];\n        require(currentAllowance >= amount, \"ALLOWANCE_LOW\");\n        if (currentAllowance != type(uint256).max) {\n            allowance[from][msg.sender] = currentAllowance - amount;\n            emit Approval(from, msg.sender, allowance[from][msg.sender]);\n        }\n        _transfer(from, to, amount);\n        return true;\n    }\n\n    function _claimTo(address account) private {\n        require(account != address(0), \"ACCOUNT_ZERO\");\n        uint256 nextClaimAt = lastClaimedAt[account] + claimCooldown;\n        require(block.timestamp >= nextClaimAt, \"CLAIM_COOLDOWN\");\n        lastClaimedAt[account] = block.timestamp;\n        _mint(account, claimAmount);\n        emit Claimed(account, claimAmount, block.timestamp + claimCooldown);\n    }\n\n    function _mint(address account, uint256 amount) private {\n        require(account != address(0), \"MINT_TO_ZERO\");\n        totalSupply += amount;\n        balanceOf[account] += amount;\n        emit Transfer(address(0), account, amount);\n    }\n\n    function _transfer(address from, address to, uint256 amount) private {\n        require(to != address(0), \"TRANSFER_TO_ZERO\");\n        uint256 fromBalance = balanceOf[from];\n        require(fromBalance >= amount, \"BALANCE_LOW\");\n        balanceOf[from] = fromBalance - amount;\n        balanceOf[to] += amount;\n        emit Transfer(from, to, amount);\n    }\n}\n"
+    }
+  },
+  "settings": {
+    "optimizer": {
+      "enabled": true,
+      "runs": 200
+    },
+    "outputSelection": {
+      "*": {
+        "*": [
+          "abi",
+          "evm.bytecode",
+          "evm.deployedBytecode",
+          "metadata"
+        ]
+      }
+    }
+  }
+}

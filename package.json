@@ -1,0 +1,19 @@
+{
+  "name": "youtiao-cex-contracts",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "contracts:compile": "node scripts/compile-contracts.mjs",
+    "contracts:verify-input": "node scripts/export-basescan-verify-input.mjs",
+    "verify:usdt:base-sepolia": "node scripts/verify-claimable-usdt.mjs baseSepolia 0x62A4b0e3a48fD7Bb901705F39CB2eF89c3C26fC6",
+    "deploy:usdt:sepolia": "node scripts/deploy-claimable-usdt.mjs sepolia",
+    "deploy:usdt:base-sepolia": "node scripts/deploy-claimable-usdt.mjs baseSepolia",
+    "deploy:usdt:all": "node scripts/deploy-claimable-usdt.mjs all"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "ethers": "^6.13.5",
+    "solc": "^0.8.28"
+  }
+}
