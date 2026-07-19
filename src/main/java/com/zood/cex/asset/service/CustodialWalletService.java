@@ -1,17 +1,15 @@
 package com.zood.cex.asset.service;
 
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.security.SecureRandom;
 
 @Service
+@RequiredArgsConstructor
 public final class CustodialWalletService {
     private final SecureRandom secureRandom = new SecureRandom();
     private final Aes256PrivateKeyCipher cipher;
-
-    public CustodialWalletService(Aes256PrivateKeyCipher cipher) {
-        this.cipher = cipher;
-    }
 
     public GeneratedWallet generate(String asset, String chain, String network) {
         return switch (chain) {

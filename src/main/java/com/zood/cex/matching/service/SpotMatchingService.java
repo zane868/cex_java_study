@@ -34,6 +34,7 @@ public final class SpotMatchingService implements AutoCloseable {
     private final AtomicLong commandIds = new AtomicLong();
     private final int commandQueueSize;
     private final Duration commandTimeout;
+    private final SpotSettlementGateway settlementGateway;
 
     public SpotMatchingService() {
         this(DEFAULT_COMMAND_QUEUE_SIZE);
@@ -44,6 +45,14 @@ public final class SpotMatchingService implements AutoCloseable {
     }
 
     public SpotMatchingService(int commandQueueSize, Duration commandTimeout) {
+        this(commandQueueSize, commandTimeout, SpotSettlementGateway.noop());
+    }
+
+    public SpotMatchingService(
+            int commandQueueSize,
+            Duration commandTimeout,
+            SpotSettlementGateway settlementGateway
+    ) {
         if (commandQueueSize <= 0) {
             throw new IllegalArgumentException("commandQueueSize must be positive");
         }
@@ -52,6 +61,7 @@ public final class SpotMatchingService implements AutoCloseable {
         }
         this.commandQueueSize = commandQueueSize;
         this.commandTimeout = commandTimeout;
+        this.settlementGateway = java.util.Objects.requireNonNull(settlementGateway, "settlementGateway");
     }
 
     public MatchResult submit(OrderRequest request) {
@@ -62,7 +72,16 @@ public final class SpotMatchingService implements AutoCloseable {
         if (!result.accepted()) {
             throw new IllegalStateException(result.rejectionReason());
         }
-        return result.matchResult();
+        MatchResult matchResult = result.matchResult();
+        try {
+            settlementGateway.settle(matchResult, this::findOrder);
+        } catch (RuntimeException exception) {
+            throw new SpotSettlementException(
+                    "order matched but asset settlement failed; the reservation remains frozen for recovery",
+                    exception
+            );
+        }
+        return matchResult;
     }
 
     public Optional<Order> cancel(String symbol, long orderId) {
@@ -75,7 +94,9 @@ public final class SpotMatchingService implements AutoCloseable {
                 symbol,
                 orderId
         )));
-        return result.optionalCanceledOrder();
+        Optional<Order> canceled = result.optionalCanceledOrder();
+        canceled.ifPresent(settlementGateway::release);
+        return canceled;
     }
 
     public Optional<MatchResult> modify(ModifyOrderRequest request) {
@@ -96,6 +117,31 @@ public final class SpotMatchingService implements AutoCloseable {
 
     public List<Trade> recentTrades(String symbol, int limit) {
         return await(runtime(symbol).engine().recentTrades(limit));
+    }
+
+    public List<Long> openOrderIdsForUser(String symbol, String userId) {
+        return await(runtime(symbol).engine().openOrderIdsForUser(userId));
+    }
+
+    public List<Order> ordersForUser(String userId) {
+        if (userId == null || userId.isBlank()) {
+            throw new IllegalArgumentException("userId must not be blank");
+        }
+        return runtimes.values().stream()
+                .flatMap(runtime -> await(runtime.engine().ordersForUser(userId)).stream())
+                .sorted(Comparator.comparing(Order::createdAt).reversed()
+                        .thenComparing(Comparator.comparingLong(Order::orderId).reversed()))
+                .toList();
+    }
+
+    public Optional<Order> findOpenOrder(String symbol, long orderId) {
+        SymbolRuntime runtime = runtimes.get(normalize(symbol));
+        return runtime == null ? Optional.empty() : await(runtime.engine().findOpenOrder(orderId));
+    }
+
+    public Optional<Order> findOrder(String symbol, long orderId) {
+        SymbolRuntime runtime = runtimes.get(normalize(symbol));
+        return runtime == null ? Optional.empty() : await(runtime.engine().findOrder(orderId));
     }
 
     public void startSymbol(String symbol) {

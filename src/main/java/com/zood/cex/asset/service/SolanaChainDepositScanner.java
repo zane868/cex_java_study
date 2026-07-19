@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -24,6 +26,7 @@ import java.util.List;
 
 @Component
 public final class SolanaChainDepositScanner {
+    private static final Logger LOGGER = LoggerFactory.getLogger(SolanaChainDepositScanner.class);
     private static final String CHAIN = "SOLANA";
     private static final String NETWORK = "DEVNET";
     private static final String ASSET = "SOL";
@@ -70,8 +73,18 @@ public final class SolanaChainDepositScanner {
                 scanAddress(address, currentSlot);
             }
         } catch (Exception exception) {
-            // 公共 RPC 偶发限流/超时很常见；失败时不推进 cursor，下一轮会继续补扫。
+            // 失败时不推进 cursor，下一轮会继续补扫。记录原因避免 RPC 故障被静默吞掉。
+            LOGGER.warn("Solana deposit scan paused: network={}, reason={}", NETWORK, rootCause(exception));
         }
+    }
+
+    private static String rootCause(Exception exception) {
+        Throwable cause = exception;
+        while (cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+        String message = cause.getMessage();
+        return cause.getClass().getSimpleName() + (message == null || message.isBlank() ? "" : ": " + message);
     }
 
     private void scanAddress(String address, long currentSlot) throws Exception {

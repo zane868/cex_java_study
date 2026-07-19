@@ -24,11 +24,13 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 @Component
 public final class SupabaseJwtVerifier {
     private final String issuer;
+    private final String audience;
     private final URI jwksUri;
     private final HttpClient httpClient = HttpClient.newHttpClient();
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -36,10 +38,12 @@ public final class SupabaseJwtVerifier {
 
     public SupabaseJwtVerifier(
             @Value("${app.supabase.jwt-issuer}") String issuer,
-            @Value("${app.supabase.jwks-url}") String jwksUrl
+            @Value("${app.supabase.jwks-url}") String jwksUrl,
+            @Value("${app.supabase.jwt-audience:authenticated}") String audience
     ) {
         this.issuer = issuer;
         this.jwksUri = URI.create(jwksUrl);
+        this.audience = audience;
     }
 
     public SupabaseUserPrincipal verify(String token) {
@@ -58,6 +62,9 @@ public final class SupabaseJwtVerifier {
         if (!issuer.equals(text(claims, "iss"))) {
             throw new IllegalArgumentException("invalid JWT issuer");
         }
+        if (!hasAudience(claims.path("aud"), audience)) {
+            throw new IllegalArgumentException("invalid JWT audience");
+        }
         long expiresAt = claims.path("exp").asLong(0L);
         if (Instant.now().getEpochSecond() >= expiresAt) {
             throw new IllegalArgumentException("JWT is expired");
@@ -65,11 +72,31 @@ public final class SupabaseJwtVerifier {
 
         PublicKey publicKey = key(kid);
         verifySignature(publicKey, algorithm, parts[0] + "." + parts[1], parts[2]);
+        String subject = text(claims, "sub");
+        UUID.fromString(subject);
+        String role = textOrDefault(claims, "role", "");
+        if (!"authenticated".equals(role)) {
+            throw new IllegalArgumentException("invalid JWT role");
+        }
         return new SupabaseUserPrincipal(
-                text(claims, "sub"),
+                subject,
                 textOrNull(claims, "email"),
-                textOrDefault(claims, "role", "authenticated")
+                role
         );
+    }
+
+    private static boolean hasAudience(JsonNode audienceNode, String expectedAudience) {
+        if (audienceNode.isTextual()) {
+            return expectedAudience.equals(audienceNode.asText());
+        }
+        if (audienceNode.isArray()) {
+            for (JsonNode value : audienceNode) {
+                if (value.isTextual() && expectedAudience.equals(value.asText())) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private PublicKey key(String kid) {

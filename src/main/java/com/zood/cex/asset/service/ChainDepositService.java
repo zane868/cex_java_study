@@ -1,25 +1,25 @@
 package com.zood.cex.asset.service;
 
 import com.zood.cex.auth.security.SupabaseUserPrincipal;
+import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 
 @Service
+@RequiredArgsConstructor
 public class ChainDepositService {
     private static final int REQUIRED_CONFIRMATIONS = 3;
     private final JdbcTemplate jdbcTemplate;
     private final CustodialWalletService custodialWalletService;
-
-    public ChainDepositService(JdbcTemplate jdbcTemplate, CustodialWalletService custodialWalletService) {
-        this.jdbcTemplate = jdbcTemplate;
-        this.custodialWalletService = custodialWalletService;
-    }
 
     @Transactional
     public WalletOverview walletOverview(SupabaseUserPrincipal principal) {
@@ -38,11 +38,15 @@ public class ChainDepositService {
                             account.frozen,
                             coalesce(address.address, '') as address
                         from user_asset_accounts account
-                        left join hot_wallet_addresses address
-                          on address.assigned_user_id = account.user_id
-                         and address.asset = account.asset
-                         and address.chain = account.chain
-                         and address.network = account.network
+                        left join lateral (
+                            select wallet.address
+                            from hot_wallet_addresses wallet
+                            where wallet.assigned_user_id = account.user_id
+                              and wallet.chain = account.chain
+                              and wallet.encrypted_private_key is not null
+                            order by wallet.assigned_at asc
+                            limit 1
+                        ) address on true
                         where account.user_id = ?
                         order by account.asset, account.chain, account.network
                         """,
@@ -57,7 +61,36 @@ public class ChainDepositService {
                 ),
                 userId
         );
-        return new WalletOverview(userId, assets);
+        List<ChainWallet> chainWallets = jdbcTemplate.query("""
+                        select chain, network, address, wallet_scheme
+                        from hot_wallet_addresses
+                        where assigned_user_id = ?
+                          and encrypted_private_key is not null
+                        order by case chain when 'EVM' then 1 when 'SOLANA' then 2 when 'TRON' then 3 else 4 end
+                        """,
+                (rs, rowNum) -> new ChainWallet(
+                        rs.getString("chain"),
+                        rs.getString("network"),
+                        rs.getString("address"),
+                        rs.getString("wallet_scheme")
+                ),
+                userId
+        );
+        BigDecimal volume30dUsd = jdbcTemplate.queryForObject("""
+                        select coalesce(sum(abs(quote_delta)), 0)
+                        from spot_asset_settlements
+                        where user_id = ?
+                          and created_at >= now() - interval '30 days'
+                        """,
+                BigDecimal.class,
+                userId
+        );
+        return new WalletOverview(
+                userId,
+                assets,
+                chainWallets,
+                volume30dUsd == null ? "0" : volume30dUsd.toPlainString()
+        );
     }
 
     @Transactional
@@ -128,16 +161,12 @@ public class ChainDepositService {
                         select assigned_user_id
                         from hot_wallet_addresses
                         where lower(address) = lower(?)
-                          and asset = ?
                           and chain = ?
-                          and network = ?
                           and assigned_user_id is not null
                         """,
                 Long.class,
                 deposit.depositAddress(),
-                normalize(deposit.asset()),
-                normalize(deposit.chain()),
-                normalize(deposit.network())
+                normalize(deposit.chain())
         );
         ensureAssetAccount(userId, supportedAsset(deposit.asset(), deposit.chain(), deposit.network()));
         int confirmations = Math.max(0, deposit.confirmations());
@@ -183,7 +212,7 @@ public class ChainDepositService {
                 confirmations,
                 REQUIRED_CONFIRMATIONS,
                 status,
-                deposit.detectedAt(),
+                deposit.detectedAt() == null ? null : Timestamp.from(deposit.detectedAt()),
                 status
         );
         creditConfirmedDeposit(deposit.txHash().trim());
@@ -211,9 +240,9 @@ public class ChainDepositService {
                         rs.getInt("confirmations"),
                         rs.getInt("required_confirmations"),
                         rs.getString("status"),
-                        rs.getObject("detected_at", Instant.class),
-                        rs.getObject("confirmed_at", Instant.class),
-                        rs.getObject("credited_at", Instant.class)
+                        instant(rs, "detected_at"),
+                        instant(rs, "confirmed_at"),
+                        instant(rs, "credited_at")
                 ),
                 userId
         );
@@ -266,13 +295,18 @@ public class ChainDepositService {
                         rs.getInt("confirmations"),
                         rs.getInt("required_confirmations"),
                         rs.getString("status"),
-                        rs.getObject("detected_at", Instant.class),
-                        rs.getObject("confirmed_at", Instant.class),
-                        rs.getObject("credited_at", Instant.class)
+                        instant(rs, "detected_at"),
+                        instant(rs, "confirmed_at"),
+                        instant(rs, "credited_at")
                 ),
                 txHash,
                 userId
         );
+    }
+
+    private static Instant instant(ResultSet resultSet, String column) throws SQLException {
+        Timestamp value = resultSet.getTimestamp(column);
+        return value == null ? null : value.toInstant();
     }
 
     private long ensureUser(SupabaseUserPrincipal principal) {
@@ -308,13 +342,13 @@ public class ChainDepositService {
     }
 
     private String ensureDepositAddress(long userId, SupportedDepositAsset asset) {
+        ChainWalletSpec walletSpec = chainWalletSpec(asset.chain());
         WalletAddressRow existing = jdbcTemplate.query("""
                         select address, encrypted_private_key, wallet_scheme
                         from hot_wallet_addresses
                         where assigned_user_id = ?
-                          and asset = ?
                           and chain = ?
-                          and network = ?
+                          and encrypted_private_key is not null
                         limit 1
                         """,
                 rs -> rs.next()
@@ -325,31 +359,21 @@ public class ChainDepositService {
                 )
                         : null,
                 userId,
-                asset.asset(),
-                asset.chain(),
-                asset.network()
+                walletSpec.chain()
         );
-        if (existing != null && isUsableWalletRow(asset, existing)) {
+        if (existing != null && isUsableWalletRow(walletSpec, existing)) {
             return existing.address();
         }
         if (existing != null) {
-            jdbcTemplate.update("""
-                            update hot_wallet_addresses
-                               set assigned_user_id = null,
-                                   assigned_at = null
-                             where assigned_user_id = ?
-                               and asset = ?
-                               and chain = ?
-                               and network = ?
-                            """,
-                    userId,
-                    asset.asset(),
-                    asset.chain(),
-                    asset.network()
-            );
+            throw new IllegalStateException("existing custodial wallet has an incompatible key scheme");
         }
-        CustodialWalletService.GeneratedWallet generated = custodialWalletService.generate(asset.asset(), asset.chain(), asset.network());
-        jdbcTemplate.update("""
+        for (int attempt = 0; attempt < 3; attempt++) {
+            CustodialWalletService.GeneratedWallet generated = custodialWalletService.generate(
+                    walletSpec.asset(),
+                    walletSpec.chain(),
+                    walletSpec.network()
+            );
+            List<String> inserted = jdbcTemplate.query("""
                         insert into hot_wallet_addresses(
                             asset,
                             chain,
@@ -363,26 +387,46 @@ public class ChainDepositService {
                             assigned_at
                         )
                         values (?, ?, ?, ?, ?, ?, ?, ?, ?, now())
-                        on conflict(address)
-                        do update set
-                            encrypted_private_key = excluded.encrypted_private_key,
-                            encryption_iv = excluded.encryption_iv,
-                            encryption_key_version = excluded.encryption_key_version,
-                            wallet_scheme = excluded.wallet_scheme,
-                            assigned_user_id = excluded.assigned_user_id,
-                            assigned_at = excluded.assigned_at
+                        on conflict do nothing
+                        returning address
                         """,
-                generated.asset(),
-                generated.chain(),
-                generated.network(),
-                generated.address(),
-                generated.encryptedPrivateKey(),
-                generated.encryptionIv(),
-                generated.encryptionKeyVersion(),
-                generated.walletScheme(),
-                userId
+                    (rs, rowNum) -> rs.getString("address"),
+                    generated.asset(),
+                    generated.chain(),
+                    generated.network(),
+                    generated.address(),
+                    generated.encryptedPrivateKey(),
+                    generated.encryptionIv(),
+                    generated.encryptionKeyVersion(),
+                    generated.walletScheme(),
+                    userId
+            );
+            if (!inserted.isEmpty()) {
+                return inserted.getFirst();
+            }
+            String winner = existingChainWalletAddress(userId, walletSpec);
+            if (winner != null) {
+                return winner;
+            }
+        }
+        throw new IllegalStateException("failed to create a unique custodial wallet address");
+    }
+
+    private String existingChainWalletAddress(long userId, ChainWalletSpec walletSpec) {
+        return jdbcTemplate.query("""
+                        select address
+                        from hot_wallet_addresses
+                        where assigned_user_id = ?
+                          and chain = ?
+                          and encrypted_private_key is not null
+                          and wallet_scheme = ?
+                        limit 1
+                        """,
+                rs -> rs.next() ? rs.getString("address") : null,
+                userId,
+                walletSpec.chain(),
+                walletSpec.walletScheme()
         );
-        return generated.address();
     }
 
     private static List<SupportedDepositAsset> supportedAssets() {
@@ -428,29 +472,34 @@ public class ChainDepositService {
         return chain + " " + network;
     }
 
-    private static boolean isUsableWalletRow(SupportedDepositAsset asset, WalletAddressRow existing) {
+    private static boolean isUsableWalletRow(ChainWalletSpec walletSpec, WalletAddressRow existing) {
         if (existing.encryptedPrivateKey() == null || existing.encryptedPrivateKey().isBlank()) {
             return false;
         }
-        // EVM 早期生成的托管地址本身已经是真地址，允许继续复用；Solana/Tron 旧 scheme 是教学占位地址，需要换新。
-        if ("EVM".equals(asset.chain())) {
-            return true;
-        }
-        return expectedWalletScheme(asset.chain()).equals(existing.walletScheme());
+        return walletSpec.walletScheme().equals(existing.walletScheme());
     }
 
-    private static String expectedWalletScheme(String chain) {
+    private static ChainWalletSpec chainWalletSpec(String chain) {
         return switch (chain) {
-            case "SOLANA" -> "SOLANA_ED25519_CUSTODIAL";
-            case "TRON" -> "TRON_SECP256K1_CUSTODIAL";
-            default -> "";
+            case "EVM" -> new ChainWalletSpec("ETH", "EVM", "SEPOLIA", "EVM_SECP256K1_CUSTODIAL");
+            case "SOLANA" -> new ChainWalletSpec("SOL", "SOLANA", "DEVNET", "SOLANA_ED25519_CUSTODIAL");
+            case "TRON" -> new ChainWalletSpec("TRX", "TRON", "NILE", "TRON_SECP256K1_CUSTODIAL");
+            default -> throw new IllegalArgumentException("unsupported custodial wallet chain: " + chain);
         };
     }
 
     public record SupportedDepositAsset(String asset, String chain, String network) {
     }
 
-    public record WalletOverview(long userId, List<WalletAsset> assets) {
+    public record WalletOverview(
+            long userId,
+            List<WalletAsset> assets,
+            List<ChainWallet> chainWallets,
+            String volume30dUsd
+    ) {
+    }
+
+    public record ChainWallet(String chain, String network, String address, String walletScheme) {
     }
 
     public record WalletAsset(
@@ -504,5 +553,8 @@ public class ChainDepositService {
     }
 
     private record WalletAddressRow(String address, String encryptedPrivateKey, String walletScheme) {
+    }
+
+    private record ChainWalletSpec(String asset, String chain, String network, String walletScheme) {
     }
 }

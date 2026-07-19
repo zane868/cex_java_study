@@ -87,6 +87,22 @@ class OrderBookTest {
     }
 
     @Test
+    void ordersForUserIncludesOpenAndCompletedOrdersWithoutLeakingOtherUsers() {
+        TradingPairMatchingService service = new TradingPairMatchingService("ETH-USDT");
+        service.submit(OrderRequest.limitSell("alice-ask", "alice", "ETH-USDT", bd("3000"), bd("1")));
+        service.submit(OrderRequest.limitBuy("bob-fill", "bob", "ETH-USDT", bd("3000"), bd("1")));
+        service.submit(OrderRequest.limitBuy("alice-open", "alice", "ETH-USDT", bd("2900"), bd("2")));
+
+        var orders = service.ordersForUser("alice");
+
+        assertEquals(2, orders.size());
+        assertEquals("alice-open", orders.getFirst().clientOrderId());
+        assertEquals(OrderStatus.NEW, orders.getFirst().status());
+        assertEquals(OrderStatus.FILLED, orders.getLast().status());
+        assertTrue(orders.stream().allMatch(order -> order.userId().equals("alice")));
+    }
+
+    @Test
     void matchesByPriceThenTimePriority() {
         TradingPairMatchingService service = new TradingPairMatchingService("BTC-USDT");
 

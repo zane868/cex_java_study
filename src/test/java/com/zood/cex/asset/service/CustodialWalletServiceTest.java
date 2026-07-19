@@ -11,6 +11,17 @@ class CustodialWalletServiceTest {
     private final CustodialWalletService service = new CustodialWalletService(cipher);
 
     @Test
+    void generatesRealEvmCustodialWallet() {
+        CustodialWalletService.GeneratedWallet wallet = service.generate("ETH", "EVM", "SEPOLIA");
+
+        String privateKeyHex = decrypt(wallet);
+
+        assertEquals("EVM_SECP256K1_CUSTODIAL", wallet.walletScheme());
+        assertTrue(wallet.address().matches("0x[0-9a-fA-F]{40}"));
+        assertTrue(privateKeyHex.matches("[0-9a-f]{64}"));
+    }
+
+    @Test
     void generatesRealSolanaCustodialWallet() {
         CustodialWalletService.GeneratedWallet wallet = service.generate("SOL", "SOLANA", "DEVNET");
 

@@ -3,6 +3,8 @@ package com.zood.cex.asset.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -11,6 +13,7 @@ import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.math.RoundingMode;
+import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -25,6 +28,7 @@ import java.util.List;
 
 @Component
 public final class TronChainDepositScanner {
+    private static final Logger LOGGER = LoggerFactory.getLogger(TronChainDepositScanner.class);
     private static final String CHAIN = "TRON";
     private static final String NETWORK = "NILE";
     private static final String ASSET = "TRX";
@@ -39,6 +43,7 @@ public final class TronChainDepositScanner {
     private final String apiKey;
     private final int pageLimit;
     private final int maxPagesPerAddress;
+    private final int maxAttempts;
 
     public TronChainDepositScanner(
             JdbcTemplate jdbcTemplate,
@@ -48,7 +53,8 @@ public final class TronChainDepositScanner {
             @Value("${app.chain-scanner.tron-nile-api-url:https://nile.trongrid.io}") String apiUrl,
             @Value("${app.chain-scanner.tron-api-key:}") String apiKey,
             @Value("${app.chain-scanner.tron-transaction-page-limit:50}") int pageLimit,
-            @Value("${app.chain-scanner.tron-max-pages-per-address:5}") int maxPagesPerAddress
+            @Value("${app.chain-scanner.tron-max-pages-per-address:5}") int maxPagesPerAddress,
+            @Value("${app.chain-scanner.tron-rpc-max-attempts:2}") int maxAttempts
     ) {
         this.jdbcTemplate = jdbcTemplate;
         this.chainDepositService = chainDepositService;
@@ -58,6 +64,7 @@ public final class TronChainDepositScanner {
         this.apiKey = apiKey == null ? "" : apiKey.trim();
         this.pageLimit = Math.max(1, Math.min(200, pageLimit));
         this.maxPagesPerAddress = Math.max(1, maxPagesPerAddress);
+        this.maxAttempts = Math.max(1, maxAttempts);
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(8))
                 .build();
@@ -71,10 +78,20 @@ public final class TronChainDepositScanner {
         try {
             long currentBlock = currentSolidBlock();
             for (String address : assignedAddresses()) {
-                scanAddress(address, currentBlock);
+                try {
+                    scanAddress(address, currentBlock);
+                } catch (Exception exception) {
+                    LOGGER.warn(
+                            "Tron deposit address scan paused: network={}, address={}, reason={}",
+                            NETWORK,
+                            address,
+                            rootCauseSummary(exception)
+                    );
+                }
             }
         } catch (Exception exception) {
-            // TronGrid 公共节点限流时不推进 cursor；下一轮继续从上次位置补扫。
+            // TronGrid 故障时不推进 cursor；下一轮继续从上次位置补扫。
+            LOGGER.warn("Tron deposit scan paused: network={}, reason={}", NETWORK, rootCauseSummary(exception));
         }
     }
 
@@ -151,7 +168,7 @@ public final class TronChainDepositScanner {
                 .timeout(Duration.ofSeconds(12))
                 .GET();
         addTronGridApiKey(builder);
-        HttpResponse<String> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> response = sendWithRetry("account-transactions", builder.build());
         JsonNode body = objectMapper.readTree(response.body());
         if (response.statusCode() >= 400 || body.path("success").asBoolean(true) == false) {
             throw new IllegalStateException("TronGrid account transaction request failed: " + body);
@@ -165,12 +182,48 @@ public final class TronChainDepositScanner {
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString("{}"));
         addTronGridApiKey(builder);
-        HttpResponse<String> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> response = sendWithRetry("solid-block", builder.build());
         JsonNode body = objectMapper.readTree(response.body());
         if (response.statusCode() >= 400 || body.hasNonNull("Error")) {
             throw new IllegalStateException("Tron solid block request failed: " + body);
         }
         return body.path("block_header").path("raw_data").path("number").asLong(0);
+    }
+
+    private HttpResponse<String> sendWithRetry(String operation, HttpRequest request) throws Exception {
+        IOException lastIoException = null;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            try {
+                HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+                if (isTransientStatus(response.statusCode()) && attempt < maxAttempts) {
+                    LOGGER.warn(
+                            "Retrying TronGrid request after transient response: operation={}, status={}, attempt={}/{}",
+                            operation,
+                            response.statusCode(),
+                            attempt,
+                            maxAttempts
+                    );
+                    continue;
+                }
+                return response;
+            } catch (IOException exception) {
+                lastIoException = exception;
+                if (attempt < maxAttempts) {
+                    LOGGER.warn(
+                            "Retrying TronGrid request after transient I/O failure: operation={}, attempt={}/{}, reason={}",
+                            operation,
+                            attempt,
+                            maxAttempts,
+                            exception.getClass().getSimpleName()
+                    );
+                }
+            }
+        }
+        throw lastIoException == null ? new IOException("TronGrid request failed") : lastIoException;
+    }
+
+    private static boolean isTransientStatus(int statusCode) {
+        return statusCode == 429 || statusCode == 502 || statusCode == 503 || statusCode == 504;
     }
 
     private void addTronGridApiKey(HttpRequest.Builder builder) {
@@ -322,6 +375,15 @@ public final class TronChainDepositScanner {
         }
         String trimmed = value.trim();
         return trimmed.endsWith("/") ? trimmed.substring(0, trimmed.length() - 1) : trimmed;
+    }
+
+    private static String rootCauseSummary(Throwable throwable) {
+        Throwable root = throwable;
+        while (root.getCause() != null) {
+            root = root.getCause();
+        }
+        String message = root.getMessage();
+        return root.getClass().getSimpleName() + (message == null || message.isBlank() ? "" : ": " + message);
     }
 
     private record AddressCursor(String lastSignature, BigDecimal lastSlot) {

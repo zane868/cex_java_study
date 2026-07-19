@@ -6,13 +6,23 @@ spring:
   application:
     # 应用名会出现在日志、监控和消息消费标识里，用业务项目名方便排查问题。
     name: youtiao-cex
+  autoconfigure:
+    # API 只接受 Supabase Bearer JWT，不启用 Spring 自动生成的内存用户和 Basic Auth 密码。
+    exclude: org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
+
+  task:
+    scheduling:
+      # 扫链和多交易对做市不能共用默认单线程，否则一次 RPC 超时会让所有盘口停更。
+      pool:
+        size: ${SCHEDULING_POOL_SIZE:6}
+      thread-name-prefix: youtiao-scheduler-
 
   # PostgreSQL 负责保存用户、资产账户、热钱包地址、撮合事件等核心业务数据。
   # 这里连接 Supabase PostgreSQL；本地教学演示可直接使用默认值，部署时用环境变量覆盖。
   datasource:
-    url: ${DB_URL:jdbc:postgresql://db.gmfuorleragagsqbkajh.supabase.co:5432/postgres?sslmode=require}
+    url: ${DB_URL:jdbc:postgresql://db.znxjbcjpemqxacegymee.supabase.co:5432/postgres?sslmode=require}
     username: ${DB_USERNAME:postgres}
-    password: ${DB_PASSWORD:TJYGq4AqPnMc8tzUhsFBC8te2Z98HYfKVJ}
+    password: ${DB_PASSWORD:}
     driver-class-name: org.postgresql.Driver
     hikari:
       # CEX 教学项目并发不高，连接池不需要太大；后续压测后再调整。
@@ -46,6 +56,11 @@ spring:
           initial-interval: ${RABBITMQ_RETRY_INITIAL_INTERVAL_MS:1000}
 
 app:
+  cors:
+    # API 使用 Bearer Token，不依赖 Cookie；只允许正式前端和本地开发端口发起跨域请求。
+    # 多个来源用逗号分隔，生产部署可通过 CORS_ALLOWED_ORIGINS 覆盖，禁止使用通配符。
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:https://cex.zood.work,http://localhost:8000,http://127.0.0.1:8000,http://localhost:3000,http://127.0.0.1:3000}
+
   schema-migration:
     # 项目内置 SchemaMigrationRunner 会按 V1/V2/... 顺序执行 db/migration 下的 SQL。
     # 教学环境默认打开；如果只想连接一套已经迁移好的库，可以用 SCHEMA_MIGRATION_ENABLED=false 关闭。
@@ -56,11 +71,39 @@ app:
     default-symbol: ${MATCHING_DEFAULT_SYMBOL:BTC-USDT}
     engine:
       # 每个 symbol 一个单线程撮合器，保持订单簿状态机确定性。
-      symbols: ${MATCHING_SYMBOLS:BTC-USDT,ETH-USDT,SOL-USDT}
+      symbols: ${MATCHING_SYMBOLS:BTC-USDT,ETH-USDT,SOL-USDT,TRX-USDT,LINK-USDT,USDC-USDT}
       # 队列过小会压垮 API，过大又会掩盖下游延迟；教学项目先给一个容易观察的容量。
       command-queue-size: ${MATCHING_COMMAND_QUEUE_SIZE:100000}
       # API 同步等待撮合结果的最长时间；超时后客户端应使用相同 clientOrderId 重试。
       command-timeout-ms: ${MATCHING_COMMAND_TIMEOUT_MS:3000}
+
+    demo-market-maker:
+      # 后端模拟做市：只读取 OKX 公共 ticker，不使用 OKX 账户或交易密钥。
+      enabled: ${DEMO_MARKET_MAKER_ENABLED:true}
+      symbols: ${DEMO_MARKET_MAKER_SYMBOLS:ETH-USDT,BTC-USDT,SOL-USDT,TRX-USDT,LINK-USDT,USDC-USDT}
+      okx-instrument-ids: ${DEMO_MARKET_MAKER_OKX_INSTRUMENTS:ETH-USDT,BTC-USDT,SOL-USDT,TRX-USDT,LINK-USDT,USDC-USDT}
+      okx-base-url: ${OKX_PUBLIC_API_BASE_URL:https://openapi.okx.com}
+      proxy-host: ${OKX_PUBLIC_API_PROXY_HOST:}
+      proxy-port: ${OKX_PUBLIC_API_PROXY_PORT:0}
+      # 测试服务器无法连接 OKX 时使用最近一次已知价；为空则严格等待 OKX 首次响应。
+      fallback-reference-prices: ${DEMO_MARKET_MAKER_FALLBACK_PRICES:1840.96,64072,74.98,0.32365,8.264,1.0007}
+      # OKX ticker 公共接口限频远高于此处；3 秒刷新一次足够教学盘口使用。
+      refresh-interval-ms: ${DEMO_MARKET_MAKER_REFRESH_INTERVAL_MS:3000}
+      initial-delay-ms: ${DEMO_MARKET_MAKER_INITIAL_DELAY_MS:1000}
+      depth-levels: ${DEMO_MARKET_MAKER_DEPTH_LEVELS:12}
+
+  perpetual:
+    # 永续合约与现货账户隔离。测试环境首次访问合约账户时发放模拟 USDT，生产部署必须覆盖为 0。
+    initial-demo-balance: ${PERPETUAL_INITIAL_DEMO_BALANCE:10000}
+    # 标记价使用 OKX 永续 ticker，并做短缓存以避免下单、持仓查询和风控重复请求。
+    price-cache-ms: ${PERPETUAL_PRICE_CACHE_MS:1500}
+    # 正资金费率下多头支付、空头收取；以 8 小时窗口幂等结算到逐仓保证金。
+    funding-interval-hours: ${PERPETUAL_FUNDING_INTERVAL_HOURS:8}
+    lifecycle:
+      # 生命周期任务处理可成交限价单和逐仓强平；单个交易对异常不会阻塞其他交易对。
+      enabled: ${PERPETUAL_LIFECYCLE_ENABLED:true}
+      interval-ms: ${PERPETUAL_LIFECYCLE_INTERVAL_MS:2000}
+      initial-delay-ms: ${PERPETUAL_LIFECYCLE_INITIAL_DELAY_MS:5000}
 
   wal:
     # WAL 是订单簿恢复来源；命令必须先写 WAL，再修改内存订单簿。
@@ -111,10 +154,13 @@ app:
 
   supabase:
     # 前端登录使用 Supabase Auth；后端只信任这里配置的 issuer/JWKS。
-    project-ref: ${SUPABASE_PROJECT_REF:gmfuorleragagsqbkajh}
-    url: ${SUPABASE_URL:https://gmfuorleragagsqbkajh.supabase.co}
-    jwt-issuer: ${SUPABASE_JWT_ISSUER:https://gmfuorleragagsqbkajh.supabase.co/auth/v1}
-    jwks-url: ${SUPABASE_JWKS_URL:https://gmfuorleragagsqbkajh.supabase.co/auth/v1/.well-known/jwks.json}
+    project-ref: ${SUPABASE_PROJECT_REF:znxjbcjpemqxacegymee}
+    url: ${SUPABASE_URL:https://znxjbcjpemqxacegymee.supabase.co}
+    # 浏览器可公开的 Supabase publishable key；不要在这里配置 service_role / secret key。
+    publishable-key: ${SUPABASE_PUBLISHABLE_KEY:}
+    jwt-issuer: ${SUPABASE_JWT_ISSUER:https://znxjbcjpemqxacegymee.supabase.co/auth/v1}
+    jwks-url: ${SUPABASE_JWKS_URL:https://znxjbcjpemqxacegymee.supabase.co/auth/v1/.well-known/jwks.json}
+    jwt-audience: ${SUPABASE_JWT_AUDIENCE:authenticated}
 
   wallet:
     # 托管钱包私钥加密密钥，必须是 32 字节随机数的 Base64。
@@ -135,6 +181,9 @@ app:
     required-confirmations: ${CHAIN_SCANNER_REQUIRED_CONFIRMATIONS:3}
     # 每轮最多扫多少个区块；课堂演示小一点方便观察日志和数据库变化。
     max-blocks-per-run: ${CHAIN_SCANNER_MAX_BLOCKS_PER_RUN:20}
+    # Infura 返回包含完整交易的繁忙区块可能超过 12 秒；超时后重试，避免游标永久卡在单个区块。
+    evm-rpc-request-timeout-ms: ${CHAIN_SCANNER_EVM_RPC_TIMEOUT_MS:30000}
+    evm-rpc-max-attempts: ${CHAIN_SCANNER_EVM_RPC_MAX_ATTEMPTS:2}
     # 第一次启动没有 cursor 时，往前回看多少个已确认区块，避免错过刚刚发生的测试充值。
     bootstrap-lookback-blocks: ${CHAIN_SCANNER_BOOTSTRAP_LOOKBACK_BLOCKS:120}
     # Sepolia 上的测试 USDT/ERC20 合约地址；不配置时只扫 ETH 原生转账。
@@ -156,6 +205,8 @@ app:
     # TronGrid v1 单页最多 200 条；教学项目默认小一点，便于观察分页和 cursor。
     tron-transaction-page-limit: ${TRON_TRANSACTION_PAGE_LIMIT:50}
     tron-max-pages-per-address: ${TRON_MAX_PAGES_PER_ADDRESS:5}
+    # TronGrid 公共 Nile 节点偶发限流或断连时做短重试，失败仍保留游标等待下轮补扫。
+    tron-rpc-max-attempts: ${TRON_RPC_MAX_ATTEMPTS:2}
     poll-interval-ms: ${CHAIN_SCANNER_POLL_INTERVAL_MS:15000}
 
   wukongim:

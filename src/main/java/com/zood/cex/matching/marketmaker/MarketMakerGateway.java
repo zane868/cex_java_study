@@ -2,17 +2,14 @@ package com.zood.cex.matching.marketmaker;
 
 import com.zood.cex.matching.marketmaker.dto.ExternalOrderRequest;
 import com.zood.cex.matching.marketmaker.dto.ExternalOrderResponse;
+import lombok.RequiredArgsConstructor;
 
 import java.util.Optional;
 
+@RequiredArgsConstructor
 public final class MarketMakerGateway {
     private final MarketMakerRouter router;
     private final MarketMakerRegistry registry;
-
-    public MarketMakerGateway(MarketMakerRouter router, MarketMakerRegistry registry) {
-        this.router = router;
-        this.registry = registry;
-    }
 
     public Optional<MarketMakerExecution> execute(RouteRequest request) {
         Optional<MarketMakerRoute> selected = router.selectRoute(request);

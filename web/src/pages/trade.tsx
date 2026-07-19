@@ -1,133 +1,180 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeftRight,
+  BarChart3,
+  Camera,
+  ChevronDown,
+  Maximize2,
+  Pencil,
+  Redo2,
+  Settings,
+  Star,
+  Undo2,
+  Wifi,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GateShell } from '@/components/GateShell';
+import { MarketDepthChart } from '@/components/trade/MarketDepthChart';
+import { OrderBookPanel } from '@/components/trade/OrderBookPanel';
+import { TradeLowerPanel } from '@/components/trade/TradeLowerPanel';
+import { TradeTicket, type OrderSide, type OrderType } from '@/components/trade/TradeTicket';
+import { TRADE_TIMEFRAMES, TradingViewChart, type TradeTimeframe } from '@/components/trade/TradingViewChart';
 import { useGateAuth } from '@/hooks/useGateAuth';
 import {
-  ACTIVE_SYMBOL,
+  DEFAULT_TRADE_SYMBOL,
   computeMarketStats,
+  fetchDemoMarketMakerStatuses,
   fetchMarketSnapshot,
   fetchRecentTrades,
   formatPrice,
   snapshotToRows,
   submitOrder,
+  tradeMarkets,
   tradesToRows,
   type BookRow,
+  type DemoMarketMakerStatus,
   type MarketStats,
   type RecentTrade,
 } from '@/services/market';
 import { accessToken, signInWithSupabase } from '@/services/auth';
+import { validateOrder } from '@/services/order-validation';
 import { connectWukongIm, fetchWukongImConfig } from '@/services/wukongim';
 
-const MARKET_POLL_MS = 3000;
-const TIMEFRAMES = ['1m', '5m', '15m', '1h', '4h', '1d'] as const;
-type OrderSide = 'buy' | 'sell';
-type OrderType = 'LIMIT' | 'MARKET';
+const MARKET_POLL_MS = 2000;
+const SIMULATED_QUOTE_BALANCE = 12_480;
+const CHART_TABS = ['K线', '信息', '深度', '交易数据'] as const;
+type ChartTab = (typeof CHART_TABS)[number];
+
+const FOOTER_MARKET_CHANGES: Record<string, number> = {
+  'ETH-USDT': 0.94,
+  'BTC-USDT': 1.73,
+  'SOL-USDT': 0.51,
+  'TRX-USDT': -0.36,
+  'LINK-USDT': 2.12,
+  'USDC-USDT': 0.02,
+};
 
 function parsePositiveNumber(value: string) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
-function TradingViewChart() {
-  const [loaded, setLoaded] = useState(false);
-  const widgetRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const container = widgetRef.current;
-    if (!container) {
-      return undefined;
-    }
-    container.innerHTML = '<div class="tradingview-widget-container__widget"></div>';
-    const script = document.createElement('script');
-    script.src = 'https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js';
-    script.async = true;
-    script.innerHTML = JSON.stringify({
-      autosize: true,
-      symbol: 'BINANCE:ETHUSDT',
-      interval: '15',
-      timezone: 'Asia/Shanghai',
-      theme: 'dark',
-      style: '1',
-      locale: 'zh_CN',
-      backgroundColor: '#15171a',
-      gridColor: 'rgba(43, 49, 57, 0.65)',
-      hide_top_toolbar: false,
-      hide_side_toolbar: true,
-      allow_symbol_change: true,
-      save_image: false,
-      calendar: false,
-      support_host: 'https://www.tradingview.com',
-    });
-    script.onload = () => setLoaded(true);
-    container.appendChild(script);
-    const timer = window.setTimeout(() => setLoaded(true), 5000);
-    return () => {
-      window.clearTimeout(timer);
-      container.innerHTML = '';
-    };
-  }, []);
-
-  return (
-    <div className="gate-chart-wrap">
-      {!loaded && (
-        <div className="gate-empty">正在加载 K 线 · ETH-USDT</div>
-      )}
-      <div className="tradingview-widget-container" ref={widgetRef} />
-      {loaded && (
-        <a className="gate-chart-fallback" href="https://www.tradingview.com/chart/?symbol=BINANCE%3AETHUSDT" target="_blank" rel="noreferrer">
-          打开 TradingView
-        </a>
-      )}
-    </div>
-  );
-}
-
 export default function CustodyExchangePage() {
   const { loggedIn } = useGateAuth();
+  const [activeSymbol, setActiveSymbol] = useState(DEFAULT_TRADE_SYMBOL);
+  const activeSymbolRef = useRef(DEFAULT_TRADE_SYMBOL);
+  const activeMarket = tradeMarkets.find((market) => market.symbol === activeSymbol) ?? tradeMarkets[0];
   const [book, setBook] = useState<{ asks: BookRow[]; bids: BookRow[] }>({ asks: [], bids: [] });
   const [marketStats, setMarketStats] = useState<MarketStats | null>(null);
   const [recentTrades, setRecentTrades] = useState<RecentTrade[]>([]);
   const [price, setPrice] = useState('');
   const priceTouchedRef = useRef(false);
-  const [quantity, setQuantity] = useState('1.25');
+  const [quantity, setQuantity] = useState(activeMarket.defaultQuantity);
   const [apiState, setApiState] = useState('正在连接撮合引擎...');
   const [pushState, setPushState] = useState('正在连接 WuKongIM...');
   const [submitting, setSubmitting] = useState(false);
   const [side, setSide] = useState<OrderSide>('buy');
   const [orderType, setOrderType] = useState<OrderType>('LIMIT');
-  const [timeframe, setTimeframe] = useState<(typeof TIMEFRAMES)[number]>('15m');
+  const [timeframe, setTimeframe] = useState<TradeTimeframe>('15分');
+  const [chartTab, setChartTab] = useState<ChartTab>('K线');
+  const [marketMenuOpen, setMarketMenuOpen] = useState(false);
+  const [marketStatuses, setMarketStatuses] = useState<Record<string, DemoMarketMakerStatus>>({});
+  const marketMakerStatus = marketStatuses[activeSymbol] ?? null;
 
-  const midPrice = useMemo(() => formatPrice(marketStats?.lastPrice), [marketStats?.lastPrice]);
-  const spreadLabel = useMemo(() => formatPrice(marketStats?.spread, 4), [marketStats?.spread]);
-  const canTrade = loggedIn;
-  const priceTrend = marketStats?.bestBid && marketStats?.bestAsk && marketStats.bestBid >= (marketStats.lastPrice ?? 0) ? 'up' : 'down';
+  const midPrice = useMemo(
+    () => formatPrice(marketStats?.lastPrice, activeMarket.priceDigits),
+    [activeMarket.priceDigits, marketStats?.lastPrice],
+  );
   const defaultOrderPrice = side === 'buy' ? marketStats?.bestAsk : marketStats?.bestBid;
   const estimatedPrice = orderType === 'MARKET' ? defaultOrderPrice : parsePositiveNumber(price);
-  const estimatedAmount = estimatedPrice != null && parsePositiveNumber(quantity) != null
-    ? estimatedPrice * Number(quantity)
-    : null;
-  const pricePlaceholder = side === 'buy' ? '按当前卖一估算' : '按当前买一估算';
-  const submitLabel = canTrade
-    ? `${side === 'buy' ? '买入' : '卖出'} ETH · ${orderType === 'LIMIT' ? '限价' : '市价'}`
-    : '登录';
+  const orderValidation = useMemo(() => validateOrder({
+    baseAsset: activeMarket.base,
+    baseBalance: activeMarket.availableBase,
+    orderType,
+    price,
+    priceDigits: activeMarket.priceDigits,
+    quantity,
+    quantityDigits: activeMarket.quantityDigits,
+    quoteAsset: activeMarket.quote,
+    quoteBalance: SIMULATED_QUOTE_BALANCE,
+    referencePrice: defaultOrderPrice,
+    side,
+    symbol: activeMarket.symbol,
+    supportedSymbols: tradeMarkets.map((market) => market.symbol),
+  }), [activeMarket, defaultOrderPrice, orderType, price, quantity, side]);
+  const estimatedAmount = orderValidation.estimatedAmount;
+  const referencePrice = marketStats?.lastPrice ?? 0;
+  const sampleHigh = referencePrice > 0 ? referencePrice * 1.018 : null;
+  const sampleLow = referencePrice > 0 ? referencePrice * 0.982 : null;
+  const recentVolume = recentTrades.reduce((total, trade) => total + Number(trade.amount.replace(/,/g, '')), 0);
+  const priceTick = (10 ** -activeMarket.priceDigits).toFixed(activeMarket.priceDigits);
+  const oldestRecentPrice = parsePositiveNumber(recentTrades.at(-1)?.price.replace(/,/g, '') ?? '');
+  const recentChange = referencePrice > 0 && oldestRecentPrice != null
+    ? (referencePrice - oldestRecentPrice) / oldestRecentPrice * 100
+    : 0;
+  const simulatedBaseVolume = recentVolume * 1000;
+  const simulatedQuoteVolume = simulatedBaseVolume * referencePrice;
+  const fundingSeconds = 8 * 60 * 60 - Math.floor(Date.now() / 1000) % (8 * 60 * 60);
+  const fundingCountdown = [
+    Math.floor(fundingSeconds / 3600),
+    Math.floor(fundingSeconds % 3600 / 60),
+    fundingSeconds % 60,
+  ].map((value) => value.toString().padStart(2, '0')).join(':');
 
-  const refreshMarket = async (nextState?: string) => {
-    const [snapshot, trades] = await Promise.all([
-      fetchMarketSnapshot(ACTIVE_SYMBOL, 12),
-      fetchRecentTrades(ACTIVE_SYMBOL, 20),
+  const refreshMarket = useCallback(async (nextState?: string) => {
+    const requestedSymbol = activeMarket.symbol;
+    const [snapshotResult, tradesResult, makerStatusesResult] = await Promise.allSettled([
+      fetchMarketSnapshot(requestedSymbol, 12),
+      fetchRecentTrades(requestedSymbol, 24),
+      fetchDemoMarketMakerStatuses(),
     ]);
+    if (activeSymbolRef.current !== requestedSymbol) {
+      return;
+    }
+    if (snapshotResult.status === 'rejected') {
+      throw snapshotResult.reason;
+    }
+    const snapshot = snapshotResult.value;
     const stats = computeMarketStats(snapshot);
     setBook({
-      asks: snapshotToRows(snapshot.asks).reverse(),
-      bids: snapshotToRows(snapshot.bids),
+      asks: snapshotToRows(snapshot.asks, activeMarket.priceDigits, activeMarket.quantityDigits).reverse(),
+      bids: snapshotToRows(snapshot.bids, activeMarket.priceDigits, activeMarket.quantityDigits),
     });
     setMarketStats(stats);
-    setRecentTrades(tradesToRows(trades));
+    setRecentTrades(tradesResult.status === 'fulfilled'
+      ? tradesToRows(tradesResult.value, activeMarket.priceDigits, activeMarket.quantityDigits)
+      : []);
+    const nextStatuses = makerStatusesResult.status === 'fulfilled' ? makerStatusesResult.value : [];
+    if (nextStatuses.length > 0) {
+      setMarketStatuses(Object.fromEntries(nextStatuses.map((status) => [status.symbol, status])));
+    }
+    const nextMakerStatus = nextStatuses.find((status) => status.symbol === requestedSymbol) ?? null;
     const nextDefaultPrice = side === 'buy' ? stats.bestAsk : stats.bestBid;
     if (!priceTouchedRef.current && nextDefaultPrice != null) {
       setPrice(nextDefaultPrice.toString());
     }
-    setApiState(nextState ?? `撮合引擎 · 买一 ${formatPrice(stats.bestBid, 2)} / 卖一 ${formatPrice(stats.bestAsk, 2)}`);
-  };
+    const referenceSource = nextMakerStatus?.source === 'OKX_PUBLIC_TICKER' ? 'OKX 实时参考' : '最近基准价';
+    setApiState(nextState ?? `撮合引擎已连接 · ${referenceSource}`);
+  }, [activeMarket.priceDigits, activeMarket.quantityDigits, activeMarket.symbol, side]);
+
+  useEffect(() => {
+    refreshMarket().catch((error) => {
+      setApiState(`API 未连接：${error instanceof Error ? error.message : 'unknown error'}`);
+    });
+    const timer = window.setInterval(() => {
+      refreshMarket().catch(() => undefined);
+    }, MARKET_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [refreshMarket]);
+
+  useEffect(() => {
+    let socket: WebSocket | undefined;
+    fetchWukongImConfig()
+      .then((config) => {
+        socket = connectWukongIm(config, setPushState);
+      })
+      .catch((error) => setPushState(`WuKongIM：${error instanceof Error ? error.message : 'error'}`));
+    return () => socket?.close();
+  }, []);
 
   const switchSide = (nextSide: OrderSide) => {
     setSide(nextSide);
@@ -136,6 +183,26 @@ export default function CustodyExchangePage() {
     if (nextPrice != null) {
       setPrice(nextPrice.toString());
     }
+  };
+
+  const switchMarket = (symbol: string) => {
+    const nextMarket = tradeMarkets.find((market) => market.symbol === symbol);
+    if (!nextMarket) {
+      return;
+    }
+    setMarketMenuOpen(false);
+    if (nextMarket.symbol === activeSymbol) {
+      return;
+    }
+    activeSymbolRef.current = nextMarket.symbol;
+    priceTouchedRef.current = false;
+    setActiveSymbol(nextMarket.symbol);
+    setBook({ asks: [], bids: [] });
+    setMarketStats(null);
+    setRecentTrades([]);
+    setPrice('');
+    setQuantity(nextMarket.defaultQuantity);
+    setApiState(`正在切换至 ${nextMarket.compactSymbol}...`);
   };
 
   const switchOrderType = (nextOrderType: OrderType) => {
@@ -148,55 +215,46 @@ export default function CustodyExchangePage() {
     }
   };
 
-  useEffect(() => {
-    refreshMarket().catch((error) => {
-      setApiState(`API 未连接：${error instanceof Error ? error.message : 'unknown error'}`);
-    });
-    const timer = window.setInterval(() => {
-      refreshMarket().catch(() => undefined);
-    }, MARKET_POLL_MS);
-    let socket: WebSocket | undefined;
-    fetchWukongImConfig()
-      .then((config) => {
-        socket = connectWukongIm(config, setPushState);
-      })
-      .catch((error) => setPushState(`WuKongIM：${error instanceof Error ? error.message : 'error'}`));
-    return () => {
-      window.clearInterval(timer);
-      socket?.close();
-    };
-  }, []);
+  const handlePercentChange = (percent: number) => {
+    if (percent === 0) {
+      setQuantity('');
+      return;
+    }
+    if (side === 'sell') {
+      setQuantity((activeMarket.availableBase * percent / 100).toFixed(activeMarket.quantityDigits));
+      return;
+    }
+    const effectivePrice = estimatedPrice ?? defaultOrderPrice;
+    if (effectivePrice != null && effectivePrice > 0) {
+      setQuantity((SIMULATED_QUOTE_BALANCE * percent / 100 / effectivePrice).toFixed(activeMarket.quantityDigits));
+    }
+  };
 
   const handleSubmit = async () => {
-    if (!canTrade || !accessToken()) {
+    if (submitting) {
+      return;
+    }
+    if (!loggedIn || !accessToken()) {
       signInWithSupabase();
       return;
     }
-    const parsedQuantity = parsePositiveNumber(quantity);
-    const parsedPrice = parsePositiveNumber(price);
-    if (parsedQuantity == null) {
-      setApiState('请输入大于 0 的 ETH 数量');
-      return;
-    }
-    if (orderType === 'LIMIT' && parsedPrice == null) {
-      setApiState('限价单需要输入大于 0 的价格');
-      return;
-    }
-    if (orderType === 'MARKET' && defaultOrderPrice == null) {
-      setApiState('盘口暂无对手价，暂不能提交市价单');
+    if (!orderValidation.valid || !orderValidation.normalizedQuantity) {
+      setApiState(orderValidation.quantityError ?? orderValidation.priceError ?? orderValidation.error ?? '请检查订单信息');
       return;
     }
     setSubmitting(true);
     try {
       const result = await submitOrder({
-        symbol: ACTIVE_SYMBOL,
+        symbol: activeMarket.symbol,
         side: side === 'buy' ? 'BUY' : 'SELL',
         type: orderType,
-        ...(orderType === 'LIMIT' ? { price } : {}),
-        quantity,
+        ...(orderType === 'LIMIT' && orderValidation.normalizedPrice
+          ? { price: orderValidation.normalizedPrice }
+          : {}),
+        quantity: orderValidation.normalizedQuantity,
         allowExternalLiquidity: false,
       });
-      await refreshMarket(`订单 ${result.order.orderId} ${result.order.type} ${result.order.status}`);
+      await refreshMarket(`订单 ${result.order.orderId} · ${result.order.status}`);
     } catch (error) {
       setApiState(`下单失败：${error instanceof Error ? error.message : 'unknown error'}`);
     } finally {
@@ -206,185 +264,169 @@ export default function CustodyExchangePage() {
 
   return (
     <GateShell activeNav="trade">
-      <section className="gate-ticker" id="spot">
-        <div className="gate-symbol-block">
-          <strong>{ACTIVE_SYMBOL.replace('-', '/')}</strong>
-          <span>测试网 · Sepolia</span>
-        </div>
-        <div className="gate-price-block">
-          <strong className={priceTrend}>{midPrice}</strong>
-          <em className={priceTrend}>价差 {spreadLabel}</em>
-        </div>
-        <div className="gate-stats">
-          <div className="gate-stat">
-            <span>买一</span>
-            <strong>{formatPrice(marketStats?.bestBid, 2)}</strong>
-          </div>
-          <div className="gate-stat">
-            <span>卖一</span>
-            <strong>{formatPrice(marketStats?.bestAsk, 2)}</strong>
-          </div>
-          <div className="gate-stat">
-            <span>盘口档位</span>
-            <strong>{book.bids.length + book.asks.length}</strong>
-          </div>
-          <div className="gate-stat">
-            <span>推送</span>
-            <strong>{pushState.includes('已连接') ? '在线' : '离线'}</strong>
-          </div>
-          <div className="gate-stat">
-            <span>API</span>
-            <strong>{apiState.includes('未连接') ? '离线' : '在线'}</strong>
-          </div>
-        </div>
-      </section>
-
-      <section className="gate-main">
-        <div className="gate-panel">
-          <div className="gate-panel-head">
-            <strong>图表</strong>
-            <span>TradingView · 参考行情</span>
-          </div>
-          <div className="gate-timeframes">
-            {TIMEFRAMES.map((item) => (
-              <button
-                key={item}
-                className={timeframe === item ? 'active' : undefined}
-                onClick={() => setTimeframe(item)}
-              >
-                {item}
-              </button>
-            ))}
-          </div>
-          <TradingViewChart />
-        </div>
-
-        <aside className="gate-panel" id="matching">
-          <div className="gate-panel-head">
-            <strong>订单簿</strong>
-            <span>撮合引擎</span>
-          </div>
-          <div className="gate-book-table">
-            <div className="gate-book-head">
-              <span>价格(USDT)</span>
-              <span>数量(ETH)</span>
-              <span>累计</span>
-            </div>
-            {book.asks.map((row) => (
-              <div className="gate-book-row ask" key={`ask-${row.rawPrice}`}>
-                <i style={{ width: `${row.depth}%` }} />
-                <span>{row.price}</span>
-                <span>{row.amount}</span>
-                <span>{row.total}</span>
-              </div>
-            ))}
-            <div className="gate-mid-price">
-              <strong>{midPrice}</strong>
-              <em>≈ ${midPrice.replace(/,/g, '')}</em>
-            </div>
-            {book.bids.map((row) => (
-              <div className="gate-book-row bid" key={`bid-${row.rawPrice}`}>
-                <i style={{ width: `${row.depth}%` }} />
-                <span>{row.price}</span>
-                <span>{row.amount}</span>
-                <span>{row.total}</span>
-              </div>
-            ))}
-          </div>
-          <div className="gate-trades">
-            <div className="gate-panel-head">
-              <strong>最新成交</strong>
-              <span>实时</span>
-            </div>
-            {recentTrades.length === 0 ? (
-              <div className="gate-empty">暂无成交</div>
-            ) : (
-              recentTrades.slice(0, 8).map((trade) => (
-                <div className="gate-book-row" key={`${trade.time}-${trade.price}`}>
-                  <span className={trade.side === 'buy' ? 'up' : 'down'} style={{ color: trade.side === 'buy' ? 'var(--gate-up)' : 'var(--gate-down)' }}>
-                    {trade.price}
-                  </span>
-                  <span>{trade.amount}</span>
-                  <span>{trade.time}</span>
-                </div>
-              ))
-            )}
-          </div>
-        </aside>
-
-        <aside className="gate-panel gate-trade-panel">
-          <div className="gate-trade-tabs">
-            <button className="active">现货</button>
-            <button disabled>杠杆</button>
-            <button disabled>网格</button>
-          </div>
-          <div className="gate-side-tabs">
-            <button className={`buy${side === 'buy' ? ' active' : ''}`} onClick={() => switchSide('buy')}>买入</button>
-            <button className={`sell${side === 'sell' ? ' active' : ''}`} onClick={() => switchSide('sell')}>卖出</button>
-          </div>
-          <div className="gate-type-tabs">
-            <button className={orderType === 'LIMIT' ? 'active' : undefined} onClick={() => switchOrderType('LIMIT')}>限价</button>
-            <button className={orderType === 'MARKET' ? 'active' : undefined} onClick={() => switchOrderType('MARKET')}>市价</button>
-            <button disabled>条件单</button>
-          </div>
-          {!canTrade && (
-            <div className="gate-login-hint">
-              登录后可提交订单。你可以先浏览 K 线、订单簿和最新成交。
-            </div>
-          )}
-          <div className="gate-form">
-            <label>
-              价格 (USDT)
-              <input
-                value={orderType === 'MARKET' ? '' : price}
-                placeholder={orderType === 'MARKET' ? pricePlaceholder : undefined}
-                disabled={!canTrade || orderType === 'MARKET'}
-                onChange={(event) => {
-                  priceTouchedRef.current = true;
-                  setPrice(event.target.value);
-                }}
-              />
-            </label>
-            <label>
-              数量 (ETH)
-              <input value={quantity} disabled={!canTrade} onChange={(event) => setQuantity(event.target.value)} />
-            </label>
-            <label>
-              {orderType === 'MARKET' ? '预估交易额' : '交易额'}
-              <input
-                readOnly
-                value={estimatedAmount == null ? '-- USDT' : `${estimatedAmount.toLocaleString(undefined, { maximumFractionDigits: 2 })} USDT`}
-              />
-            </label>
-            <div className="gate-order-note">
-              <strong>{orderType === 'LIMIT' ? '限价单' : '市价单'}</strong>
-              <span>
-                {orderType === 'LIMIT'
-                  ? '按指定价格进入订单簿，未立即成交的剩余数量会继续挂单。'
-                  : `按当前${side === 'buy' ? '卖一' : '买一'}优先撮合，剩余数量不会挂单。`}
-              </span>
-            </div>
-            <button
-              className={`gate-submit ${canTrade ? side : 'login'}`}
-              onClick={handleSubmit}
-              disabled={submitting}
-            >
-              {submitting ? '提交中...' : submitLabel}
+      <div className="bmtrade-page">
+        <section className="bmtrade-market-strip" aria-label="市场快捷行情">
+          {tradeMarkets.map((market) => {
+            const status = marketStatuses[market.symbol];
+            const displayedPrice = market.symbol === activeSymbol
+              ? midPrice
+              : formatPrice(parsePositiveNumber(status?.referencePrice ?? ''), market.priceDigits);
+            return (
+            <button key={market.symbol} className={market.symbol === activeSymbol ? 'active' : undefined} onClick={() => switchMarket(market.symbol)}>
+              {market.compactSymbol} <span className={status?.running ? 'up' : undefined}>{displayedPrice}</span>
             </button>
-            {!canTrade && (
-              <button className="gate-submit login" onClick={() => signInWithSupabase()}>
-                GitHub 授权登录
-              </button>
+            );
+          })}
+        </section>
+
+        <section className="bmtrade-instrument-bar">
+          <div className="bmtrade-symbol-picker">
+            <button onClick={() => setMarketMenuOpen((open) => !open)} aria-expanded={marketMenuOpen}>
+              <img src={activeMarket.logo} alt={activeMarket.base} />
+              <span><strong>{activeMarket.compactSymbol} <ArrowLeftRight size={15} /></strong><small>模拟现货</small></span>
+              <ChevronDown size={14} />
+            </button>
+            {marketMenuOpen && (
+              <div className="bmtrade-symbol-menu">
+                <strong>交易对</strong>
+                {tradeMarkets.map((market) => (
+                  <button key={market.symbol} className={market.symbol === activeSymbol ? 'active' : undefined} onClick={() => switchMarket(market.symbol)}>
+                    <img src={market.logo} alt="" />
+                    <span>{market.base}/{market.quote}<small>OKX 行情 · 后端撮合</small></span>
+                    <em>{market.symbol === activeSymbol
+                      ? midPrice
+                      : formatPrice(parsePositiveNumber(marketStatuses[market.symbol]?.referencePrice ?? ''), market.priceDigits)}</em>
+                  </button>
+                ))}
+              </div>
             )}
           </div>
-          <div className="gate-form-meta">
-            <span>{canTrade ? '可用 USDT 12,480.00' : '登录后显示可用余额'}</span>
-            <span>{orderType === 'MARKET' ? `${side === 'buy' ? '参考卖一' : '参考买一'} ${formatPrice(defaultOrderPrice, 2)}` : `委托价 ${formatPrice(parsePositiveNumber(price), 2)}`}</span>
-            <span>{apiState}</span>
-            <span>{pushState}</span>
+          <div className="bmtrade-live-price">
+            <strong>{midPrice}</strong>
+            <span className={recentChange < 0 ? 'down' : 'up'}>{recentChange >= 0 ? '+' : ''}{recentChange.toFixed(2)}%</span>
           </div>
-        </aside>
-      </section>
+          <div className="bmtrade-instrument-stats">
+            <div><span>标记价格</span><strong>{formatPrice(marketStats?.lastPrice, activeMarket.priceDigits)}</strong></div>
+            <div><span>指数价格</span><strong>{formatPrice(parsePositiveNumber(marketMakerStatus?.referencePrice ?? ''), activeMarket.priceDigits)}</strong></div>
+            <div><span>24h最高价</span><strong>{formatPrice(sampleHigh, activeMarket.priceDigits)}</strong></div>
+            <div><span>24h最低价</span><strong>{formatPrice(sampleLow, activeMarket.priceDigits)}</strong></div>
+            <div><span>24h成交量({activeMarket.base})</span><strong>{formatPrice(simulatedBaseVolume, 2)}</strong></div>
+            <div><span>24h成交量({activeMarket.quote})</span><strong>{formatPrice(simulatedQuoteVolume, 2)}</strong></div>
+            <div className="bmtrade-funding-stat"><span>模拟费率 / 倒计时</span><strong>+0.0100% / {fundingCountdown}</strong></div>
+          </div>
+        </section>
+
+        <div className="bmtrade-workspace-grid">
+          <section className="bmtrade-panel bmtrade-chart-panel">
+            <div className="bmtrade-chart-tabs" role="tablist" aria-label="图表视图">
+              {CHART_TABS.map((tab) => (
+                <button key={tab} role="tab" aria-selected={chartTab === tab} className={chartTab === tab ? 'active' : undefined} onClick={() => setChartTab(tab)}>{tab}</button>
+              ))}
+            </div>
+            {chartTab === 'K线' && (
+              <>
+                <div className="bmtrade-chart-toolbar">
+                  {TRADE_TIMEFRAMES.map((item) => (
+                    <button key={item} className={timeframe === item ? 'active' : undefined} onClick={() => setTimeframe(item)}>{item}</button>
+                  ))}
+                  <i />
+                  <button className="icon" aria-label="撤销"><Undo2 size={14} /></button>
+                  <button className="icon" aria-label="重做"><Redo2 size={14} /></button>
+                  <button className="icon" aria-label="行情指标"><BarChart3 size={15} /></button>
+                  <button className="icon" aria-label="K线设置"><Settings size={14} /></button>
+                  <button className="icon" aria-label="绘图"><Pencil size={14} /></button>
+                  <div className="bmtrade-chart-toolbar-end">
+                    <button>最新价格 <ChevronDown size={12} /></button>
+                    <button className="icon" aria-label="图表设置"><Settings size={15} /></button>
+                    <button className="icon" aria-label="图表截图"><Camera size={15} /></button>
+                    <button className="icon" aria-label="全屏"><Maximize2 size={15} /></button>
+                  </div>
+                </div>
+                <TradingViewChart currentPrice={marketStats?.lastPrice} priceDigits={activeMarket.priceDigits} symbol={activeMarket.compactSymbol} timeframe={timeframe} />
+              </>
+            )}
+            {chartTab === '信息' && (
+              <div className="bmtrade-chart-info">
+                <h3>{activeMarket.base} / {activeMarket.quote} 模拟现货</h3>
+                <p>本交易台连接本地撮合引擎，并使用 OKX 公共行情作为做市参考。页面资产与成交均为教学演示。</p>
+                <dl><div><dt>撮合模式</dt><dd>价格优先 / 时间优先</dd></div><div><dt>价格精度</dt><dd>{priceTick} {activeMarket.quote}</dd></div><div><dt>数量精度</dt><dd>{activeMarket.quantityDigits} 位 {activeMarket.base}</dd></div></dl>
+              </div>
+            )}
+            {chartTab === '深度' && (
+              <MarketDepthChart
+                asks={book.asks}
+                baseAsset={activeMarket.base}
+                bids={book.bids}
+                midPrice={marketStats?.midPrice}
+                priceDigits={activeMarket.priceDigits}
+                quoteAsset={activeMarket.quote}
+              />
+            )}
+            {chartTab === '交易数据' && (
+              <div className="bmtrade-history-table chart-data"><div><span>方向</span><span>价格</span><span>数量</span><span>时间</span></div>{recentTrades.slice(0, 12).map((trade) => <div key={trade.tradeId}><span className={trade.side === 'buy' ? 'up' : 'down'}>{trade.side === 'buy' ? '买入' : '卖出'}</span><span>{trade.price}</span><span>{trade.amount}</span><span>{trade.time}</span></div>)}</div>
+            )}
+          </section>
+
+          <OrderBookPanel asks={book.asks} baseAsset={activeMarket.base} bids={book.bids} loading={marketStats == null} midPrice={midPrice} marketMakerStatus={marketMakerStatus} priceTick={priceTick} quoteAsset={activeMarket.quote} recentTrades={recentTrades} />
+          <TradeTicket
+            apiState={apiState}
+            baseAsset={activeMarket.base}
+            baseBalance={activeMarket.availableBase}
+            canTrade={loggedIn}
+            defaultOrderPrice={defaultOrderPrice}
+            estimatedAmount={estimatedAmount}
+            marketMakerStatus={marketMakerStatus}
+            orderType={orderType}
+            price={price}
+            priceDigits={activeMarket.priceDigits}
+            priceError={orderValidation.priceError}
+            pushState={pushState}
+            quoteAsset={activeMarket.quote}
+            quoteBalance={SIMULATED_QUOTE_BALANCE}
+            quantity={quantity}
+            quantityDigits={activeMarket.quantityDigits}
+            quantityError={orderValidation.quantityError}
+            side={side}
+            submitting={submitting}
+            validationError={orderValidation.error}
+            validOrder={orderValidation.valid}
+            onOrderTypeChange={switchOrderType}
+            onPercentChange={handlePercentChange}
+            onPriceChange={(value) => { priceTouchedRef.current = true; setPrice(value); }}
+            onQuantityChange={setQuantity}
+            onSideChange={switchSide}
+            onSubmit={handleSubmit}
+          />
+          <TradeLowerPanel
+            loggedIn={loggedIn}
+            marketMakerStatuses={Object.values(marketStatuses)}
+            symbol={activeMarket.symbol}
+          />
+          <aside className="bmtrade-panel bmtrade-account-summary">
+            <strong>账户概览</strong>
+            <div><span>可用 USDT</span><b>{loggedIn ? SIMULATED_QUOTE_BALANCE.toLocaleString(undefined, { minimumFractionDigits: 2 }) : '--'}</b></div>
+            <div><span>可用 {activeMarket.base}</span><b>{loggedIn ? activeMarket.availableBase.toLocaleString() : '--'}</b></div>
+            <div><span>冻结资产</span><b>{loggedIn ? '2,500.00 USDT' : '--'}</b></div>
+            <small>所有余额均为测试环境模拟资产</small>
+          </aside>
+        </div>
+
+        <footer className="bmtrade-status-bar">
+          <span className="online"><Wifi size={13} /> 系统连接正常</span>
+          <i />
+          {tradeMarkets.map((market) => {
+            const change = FOOTER_MARKET_CHANGES[market.symbol] ?? 0;
+            return (
+              <button key={market.symbol} onClick={() => switchMarket(market.symbol)}>
+                {market.compactSymbol}
+                <b className={change >= 0 ? 'up' : 'down'}>{change >= 0 ? '+' : ''}{change.toFixed(2)}%</b>
+                <em>{formatPrice(parsePositiveNumber(marketStatuses[market.symbol]?.referencePrice ?? ''), market.priceDigits)}</em>
+              </button>
+            );
+          })}
+          <span className="bmtrade-status-end"><Star size={12} /> 模拟交易教学环境</span>
+        </footer>
+      </div>
     </GateShell>
   );
 }

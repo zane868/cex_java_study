@@ -2,6 +2,7 @@ package com.zood.cex.asset.controller;
 
 import com.zood.cex.asset.service.ChainDepositService;
 import com.zood.cex.auth.security.SupabaseUserPrincipal;
+import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -13,15 +14,17 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/assets")
+@RequiredArgsConstructor
 public final class AssetController {
     private final ChainDepositService chainDepositService;
 
-    public AssetController(ChainDepositService chainDepositService) {
-        this.chainDepositService = chainDepositService;
-    }
-
     @GetMapping("/wallets")
     public ChainDepositService.WalletOverview wallets(Authentication authentication) {
+        return chainDepositService.walletOverview(principal(authentication));
+    }
+
+    @PostMapping("/wallets/bootstrap")
+    public ChainDepositService.WalletOverview bootstrapWallets(Authentication authentication) {
         return chainDepositService.walletOverview(principal(authentication));
     }
 

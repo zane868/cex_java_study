@@ -4,6 +4,7 @@ import com.zood.cex.matching.domain.OrderStatus;
 import com.zood.cex.matching.engine.SymbolEngineStats;
 import com.zood.cex.matching.config.MatchingSpringConfig;
 import com.zood.cex.matching.service.SpotMatchingService;
+import com.zood.cex.matching.service.SpotSettlementGateway;
 import com.zood.cex.matching.vo.MatchResult;
 import com.zood.cex.matching.vo.OrderBookSnapshot;
 import com.zood.cex.matching.vo.OrderRequest;
@@ -68,7 +69,12 @@ class SpotMatchingServiceTest {
     void springConfigPreStartsConfiguredSymbolEngines() {
         MatchingSpringConfig config = new MatchingSpringConfig();
 
-        try (SpotMatchingService service = config.spotMatchingService(128, 3_000, "BTC-USDT,ETH-USDT,SOL-USDT")) {
+        try (SpotMatchingService service = config.spotMatchingService(
+                128,
+                3_000,
+                "BTC-USDT,ETH-USDT,SOL-USDT",
+                SpotSettlementGateway.noop()
+        )) {
             List<String> symbols = service.engineStats().stream()
                     .map(SymbolEngineStats::symbol)
                     .toList();
@@ -80,6 +86,36 @@ class SpotMatchingServiceTest {
     @Test
     void rejectsNonPositiveCommandTimeout() {
         assertThrows(IllegalArgumentException.class, () -> new SpotMatchingService(128, Duration.ZERO));
+    }
+
+    @Test
+    void settlesEveryInternalTradeWithAccessToBothOrders() {
+        List<String> settledClientOrders = new ArrayList<>();
+        SpotSettlementGateway gateway = new SpotSettlementGateway() {
+            @Override
+            public void settle(MatchResult result, OrderLookup orderLookup) {
+                result.trades().forEach(trade -> {
+                    settledClientOrders.add(orderLookup.find(trade.symbol(), trade.takerOrderId())
+                            .orElseThrow().clientOrderId());
+                    settledClientOrders.add(orderLookup.find(trade.symbol(), trade.makerOrderId())
+                            .orElseThrow().clientOrderId());
+                });
+            }
+
+            @Override
+            public void release(com.zood.cex.matching.domain.Order order) {
+            }
+        };
+
+        try (SpotMatchingService service = new SpotMatchingService(128, Duration.ofSeconds(1), gateway)) {
+            service.submit(OrderRequest.limitSell("maker", "market-maker", "ETH-USDT", bd("1800"), bd("0.02")));
+            MatchResult result = service.submit(
+                    OrderRequest.limitBuy("taker", "user", "ETH-USDT", bd("1800"), bd("0.02"))
+            );
+
+            assertEquals(1, result.trades().size());
+            assertEquals(List.of("taker", "maker"), settledClientOrders);
+        }
     }
 
     private static BigDecimal bd(String value) {

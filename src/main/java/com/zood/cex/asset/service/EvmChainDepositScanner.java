@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -12,6 +14,7 @@ import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.math.RoundingMode;
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -28,6 +31,7 @@ import java.util.Set;
 public final class EvmChainDepositScanner {
     private static final String CHAIN = "EVM";
     private static final String TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+    private static final Logger LOGGER = LoggerFactory.getLogger(EvmChainDepositScanner.class);
 
     private final JdbcTemplate jdbcTemplate;
     private final ChainDepositService chainDepositService;
@@ -38,6 +42,8 @@ public final class EvmChainDepositScanner {
     private final int requiredConfirmations;
     private final long maxBlocksPerRun;
     private final long bootstrapLookbackBlocks;
+    private final Duration rpcRequestTimeout;
+    private final int rpcMaxAttempts;
 
     public EvmChainDepositScanner(
             JdbcTemplate jdbcTemplate,
@@ -49,6 +55,8 @@ public final class EvmChainDepositScanner {
             @Value("${app.chain-scanner.required-confirmations:3}") int requiredConfirmations,
             @Value("${app.chain-scanner.max-blocks-per-run:20}") long maxBlocksPerRun,
             @Value("${app.chain-scanner.bootstrap-lookback-blocks:120}") long bootstrapLookbackBlocks,
+            @Value("${app.chain-scanner.evm-rpc-request-timeout-ms:30000}") long rpcRequestTimeoutMs,
+            @Value("${app.chain-scanner.evm-rpc-max-attempts:2}") int rpcMaxAttempts,
             @Value("${app.chain-scanner.evm-sepolia-usdt-contract:}") String usdtContract,
             @Value("${app.chain-scanner.evm-sepolia-usdt-decimals:6}") int usdtDecimals,
             @Value("${app.chain-scanner.evm-base-sepolia-usdt-contract:}") String baseSepoliaUsdtContract,
@@ -65,6 +73,8 @@ public final class EvmChainDepositScanner {
         this.requiredConfirmations = requiredConfirmations;
         this.maxBlocksPerRun = maxBlocksPerRun;
         this.bootstrapLookbackBlocks = bootstrapLookbackBlocks;
+        this.rpcRequestTimeout = Duration.ofMillis(Math.max(1000, rpcRequestTimeoutMs));
+        this.rpcMaxAttempts = Math.max(1, rpcMaxAttempts);
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(8))
                 .build();
@@ -84,6 +94,7 @@ public final class EvmChainDepositScanner {
         if (network.rpcUrl() == null || network.rpcUrl().isBlank()) {
             return;
         }
+        long lastScanned = -1;
         try {
             Set<String> ethAddresses = assignedAddresses("ETH", network.network());
             List<Erc20ScanTarget> erc20Targets = erc20ScanTargets(network);
@@ -95,7 +106,7 @@ public final class EvmChainDepositScanner {
             if (confirmedHead <= 0) {
                 return;
             }
-            long lastScanned = cursor(network.network());
+            lastScanned = cursor(network.network());
             if (lastScanned == 0) {
                 lastScanned = Math.max(0, confirmedHead - bootstrapLookbackBlocks);
             }
@@ -104,55 +115,63 @@ public final class EvmChainDepositScanner {
             if (fromBlock > toBlock) {
                 return;
             }
-            scanNativeEthBlocks(network, fromBlock, toBlock, currentBlock, ethAddresses);
-            for (Erc20ScanTarget target : erc20Targets) {
-                scanErc20Transfers(
-                        network,
-                        fromBlock,
-                        toBlock,
-                        currentBlock,
-                        target.token().asset(),
-                        target.token().contractAddress(),
-                        target.token().decimals(),
-                        target.depositAddresses()
-                );
+            for (long block = fromBlock; block <= toBlock; block++) {
+                scanNativeEthBlock(network, block, currentBlock, ethAddresses);
+                for (Erc20ScanTarget target : erc20Targets) {
+                    scanErc20Transfers(
+                            network,
+                            block,
+                            block,
+                            currentBlock,
+                            target.token().asset(),
+                            target.token().contractAddress(),
+                            target.token().decimals(),
+                            target.depositAddresses()
+                    );
+                }
+                // A slow block must not force the next poll to rescan every earlier successful block.
+                advanceCursor(network.network(), block);
+                lastScanned = block;
             }
-            advanceCursor(network.network(), toBlock);
         } catch (Exception exception) {
-            // 扫链失败不能影响撮合和登录主流程；下一轮会从同一个 cursor 继续补扫。
+            // 扫链失败不能影响撮合和登录主流程；保留已完成区块的 cursor，下一轮继续补扫。
+            LOGGER.warn(
+                    "EVM deposit scan paused: network={}, lastScanned={}, reason={}",
+                    network.network(),
+                    lastScanned,
+                    rootCauseSummary(exception)
+            );
         }
     }
 
-    private void scanNativeEthBlocks(EvmNetworkConfig network, long fromBlock, long toBlock, long currentBlock, Set<String> ethAddresses) throws Exception {
-        for (long block = fromBlock; block <= toBlock; block++) {
-            ArrayNode params = objectMapper.createArrayNode()
-                    .add(toQuantity(block))
-                    .add(true);
-            JsonNode result = rpc(network.rpcUrl(), "eth_getBlockByNumber", params);
-            JsonNode transactions = result.path("transactions");
-            if (!transactions.isArray()) {
+    private void scanNativeEthBlock(EvmNetworkConfig network, long block, long currentBlock, Set<String> ethAddresses) throws Exception {
+        ArrayNode params = objectMapper.createArrayNode()
+                .add(toQuantity(block))
+                .add(true);
+        JsonNode result = rpc(network.rpcUrl(), "eth_getBlockByNumber", params);
+        JsonNode transactions = result.path("transactions");
+        if (!transactions.isArray()) {
+            return;
+        }
+        for (JsonNode tx : transactions) {
+            String to = normalizeAddress(tx.path("to").asText(""));
+            if (to.isBlank() || !ethAddresses.contains(to)) {
                 continue;
             }
-            for (JsonNode tx : transactions) {
-                String to = normalizeAddress(tx.path("to").asText(""));
-                if (to.isBlank() || !ethAddresses.contains(to)) {
-                    continue;
-                }
-                BigInteger wei = hexToBigInteger(tx.path("value").asText("0x0"));
-                if (wei.signum() <= 0) {
-                    continue;
-                }
-                chainDepositService.recordChainDeposit(new ChainDepositService.DetectedChainDeposit(
-                        tx.path("hash").asText(),
-                        "ETH",
-                        CHAIN,
-                        network.network(),
-                        to,
-                        scaleFromBaseUnit(wei, 18),
-                        confirmations(currentBlock, block),
-                        Instant.now()
-                ));
+            BigInteger wei = hexToBigInteger(tx.path("value").asText("0x0"));
+            if (wei.signum() <= 0) {
+                continue;
             }
+            chainDepositService.recordChainDeposit(new ChainDepositService.DetectedChainDeposit(
+                    tx.path("hash").asText(),
+                    "ETH",
+                    CHAIN,
+                    network.network(),
+                    to,
+                    scaleFromBaseUnit(wei, 18),
+                    confirmations(currentBlock, block),
+                    Instant.now()
+            ));
         }
     }
 
@@ -202,22 +221,39 @@ public final class EvmChainDepositScanner {
     }
 
     private JsonNode rpc(String rpcUrl, String method, ArrayNode params) throws Exception {
-        ObjectNode payload = objectMapper.createObjectNode();
-        payload.put("jsonrpc", "2.0");
-        payload.put("id", 1);
-        payload.put("method", method);
-        payload.set("params", params);
-        HttpRequest request = HttpRequest.newBuilder(URI.create(rpcUrl))
-                .timeout(Duration.ofSeconds(12))
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(payload)))
-                .build();
-        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-        JsonNode body = objectMapper.readTree(response.body());
-        if (response.statusCode() >= 400 || body.hasNonNull("error")) {
-            throw new IllegalStateException("EVM RPC request failed: " + body.path("error").toString());
+        IOException lastIoException = null;
+        for (int attempt = 1; attempt <= rpcMaxAttempts; attempt++) {
+            try {
+                ObjectNode payload = objectMapper.createObjectNode();
+                payload.put("jsonrpc", "2.0");
+                payload.put("id", 1);
+                payload.put("method", method);
+                payload.set("params", params);
+                HttpRequest request = HttpRequest.newBuilder(URI.create(rpcUrl))
+                        .timeout(rpcRequestTimeout)
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(payload)))
+                        .build();
+                HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+                JsonNode body = objectMapper.readTree(response.body());
+                if (response.statusCode() >= 400 || body.hasNonNull("error")) {
+                    throw new IllegalStateException("EVM RPC request failed: " + body.path("error").toString());
+                }
+                return body.path("result");
+            } catch (IOException exception) {
+                lastIoException = exception;
+                if (attempt < rpcMaxAttempts) {
+                    LOGGER.warn(
+                            "Retrying EVM RPC request after transient I/O failure: method={}, attempt={}/{}, reason={}",
+                            method,
+                            attempt,
+                            rpcMaxAttempts,
+                            exception.getClass().getSimpleName()
+                    );
+                }
+            }
         }
-        return body.path("result");
+        throw lastIoException == null ? new IOException("EVM RPC request failed") : lastIoException;
     }
 
     private Set<String> assignedAddresses(String asset, String network) {
@@ -225,14 +261,12 @@ public final class EvmChainDepositScanner {
                         select address
                         from hot_wallet_addresses
                         where assigned_user_id is not null
-                          and asset = ?
                           and chain = ?
-                          and network = ?
+                          and encrypted_private_key is not null
+                          and wallet_scheme = 'EVM_SECP256K1_CUSTODIAL'
                         """,
                 (rs, rowNum) -> normalizeAddress(rs.getString("address")),
-                asset,
-                CHAIN,
-                network
+                CHAIN
         ));
     }
 
@@ -343,6 +377,15 @@ public final class EvmChainDepositScanner {
             return BigInteger.ZERO;
         }
         return new BigInteger(clean, 16);
+    }
+
+    private static String rootCauseSummary(Throwable throwable) {
+        Throwable root = throwable;
+        while (root.getCause() != null) {
+            root = root.getCause();
+        }
+        String message = root.getMessage();
+        return root.getClass().getSimpleName() + (message == null || message.isBlank() ? "" : ": " + message);
     }
 
     private record EvmNetworkConfig(String network, String rpcUrl, String usdtContract, int usdtDecimals) {

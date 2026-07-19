@@ -28,6 +28,7 @@ public final class OrderBook {
     private final PriceLevelIndex bids;
     private final PriceLevelIndex asks;
     private final Map<Long, Order> openOrders = new HashMap<>();
+    private final Map<Long, Order> allOrders = new HashMap<>();
     private final Map<String, Order> ordersByClientOrderKey = new HashMap<>();
 
     public OrderBook(String symbol) {
@@ -90,6 +91,7 @@ public final class OrderBook {
                 request,
                 Instant.now(clock)
         );
+        allOrders.put(taker.orderId(), taker);
         ordersByClientOrderKey.put(clientOrderKey, taker);
 
         if (request.timeInForce() == OrderTimeInForce.POST_ONLY && canCross(taker)) {
@@ -159,6 +161,25 @@ public final class OrderBook {
 
     public Optional<Order> findOpenOrder(long orderId) {
         return Optional.ofNullable(openOrders.get(orderId));
+    }
+
+    public Optional<Order> findOrder(long orderId) {
+        return Optional.ofNullable(allOrders.get(orderId));
+    }
+
+    public List<Long> openOrderIdsForUser(String userId) {
+        return openOrders.values().stream()
+                .filter(order -> order.userId().equals(userId))
+                .map(Order::orderId)
+                .toList();
+    }
+
+    public List<Order> ordersForUser(String userId) {
+        return ordersByClientOrderKey.values().stream()
+                .filter(order -> order.userId().equals(userId))
+                .sorted(Comparator.comparing(Order::createdAt).reversed()
+                        .thenComparing(Comparator.comparingLong(Order::orderId).reversed()))
+                .toList();
     }
 
     public Optional<Order> findByClientOrder(OrderRequest request) {

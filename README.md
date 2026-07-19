@@ -80,6 +80,7 @@ DB_PASSWORD=your-password
 
 SUPABASE_PROJECT_REF=your-project-ref
 SUPABASE_URL=https://your-project-ref.supabase.co
+SUPABASE_PUBLISHABLE_KEY=sb_publishable_xxx
 SUPABASE_JWT_ISSUER=https://your-project-ref.supabase.co/auth/v1
 SUPABASE_JWKS_URL=https://your-project-ref.supabase.co/auth/v1/.well-known/jwks.json
 
@@ -400,7 +401,9 @@ hot_wallet_addresses.encryption_key_version
 | `GET` | `/api/matching/engines` | 单交易对撮合线程运行状态 |
 | `POST` | `/api/orders` | 提交限价单或市价单 |
 | `POST` | `/api/orders/{orderId}/cancel` | 撤单 |
-| `GET` | `/api/assets/wallets` | 当前登录用户资产和充值地址 |
+| `GET` | `/api/auth/config` | 浏览器登录所需的 Supabase URL 与 publishable key（不含 secret/service_role） |
+| `POST` | `/api/assets/wallets/bootstrap` | 登录后幂等创建 EVM、Solana、Tron 三链托管钱包 |
+| `GET` | `/api/assets/wallets` | 当前登录用户资产和三链充值地址 |
 | `GET` | `/api/assets/deposits` | 当前登录用户充值记录 |
 | `POST` | `/api/assets/deposits/simulate` | 教学模拟充值 |
 
@@ -451,5 +454,7 @@ npm run build
 
 ## 更多文档
 
+- [钱包微服务设计](docs/钱包微服务设计.md)
+- [现货撮合面试手册](docs/现货撮合面试手册.md)
 - [跳表订单簿撮合教学说明](docs/matching-skip-list.md)
 - [三链热钱包充值完善方案](docs/3链热钱包充值完善.md)

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, Copy, RefreshCw, ShieldCheck, Wallet } from 'lucide-react';
 import { GateShell, type GateNav } from '@/components/GateShell';
 import { useGateAuth } from '@/hooks/useGateAuth';
@@ -82,25 +82,45 @@ export function ChainWalletPage({
     [chainAssets, nativeAsset],
   );
 
-  const refresh = async () => {
-    setLoading(true);
+  const refresh = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+    }
     try {
       const [wallet, depositRows] = await Promise.all([fetchWalletOverview(), fetchDeposits()]);
       setWalletAssets(wallet.assets);
       setDeposits(depositRows);
-      setStatus('钱包地址已同步');
+      if (!silent) {
+        setStatus('钱包地址已同步');
+      }
     } catch (error) {
-      setStatus(`同步失败：${error instanceof Error ? error.message : 'unknown error'}`);
+      if (!silent) {
+        setStatus(`同步失败：${error instanceof Error ? error.message : 'unknown error'}`);
+      }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (loggedIn) {
-      refresh();
+      void refresh();
     }
-  }, [loggedIn]);
+  }, [loggedIn, refresh]);
+
+  useEffect(() => {
+    if (!loggedIn) {
+      return undefined;
+    }
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refresh(true);
+      }
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [loggedIn, refresh]);
 
   const handleDeposit = async () => {
     if (!selected) {
@@ -140,7 +160,7 @@ export function ChainWalletPage({
           </div>
           <div className="gate-chain-hero-actions">
             {loggedIn ? (
-              <button className="gate-icon-command" onClick={refresh} disabled={loading} title="同步钱包">
+              <button className="gate-icon-command" onClick={() => void refresh()} disabled={loading} title="同步钱包">
                 <RefreshCw size={16} />
                 <span>{loading ? '同步中' : '同步'}</span>
               </button>

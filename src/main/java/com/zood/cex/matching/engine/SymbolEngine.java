@@ -97,6 +97,18 @@ public final class SymbolEngine implements AutoCloseable {
         return enqueue(() -> matchingService.findOpenOrder(orderId));
     }
 
+    public CompletableFuture<Optional<Order>> findOrder(long orderId) {
+        return enqueue(() -> matchingService.findOrder(orderId));
+    }
+
+    public CompletableFuture<List<Long>> openOrderIdsForUser(String userId) {
+        return enqueue(() -> matchingService.openOrderIdsForUser(userId));
+    }
+
+    public CompletableFuture<List<Order>> ordersForUser(String userId) {
+        return enqueue(() -> matchingService.ordersForUser(userId));
+    }
+
     public SymbolEngineStats stats() {
         int queueSize = commandQueue.size();
         int queueUtilizationBps = queueUtilizationBps(queueSize);

@@ -1,4 +1,5 @@
 import { accessToken } from './auth';
+import { computeMarketStats, fetchMarketSnapshot } from './market';
 
 const API_BASE = '';
 
@@ -15,6 +16,15 @@ export type WalletAsset = {
 export type WalletOverview = {
   userId: number;
   assets: WalletAsset[];
+  chainWallets: ChainWallet[];
+  volume30dUsd: string;
+};
+
+export type ChainWallet = {
+  chain: string;
+  network: string;
+  address: string;
+  walletScheme: string;
 };
 
 export type ChainDeposit = {
@@ -42,6 +52,16 @@ export type SimulateDepositInput = {
   confirmations: number;
 };
 
+export const DEFAULT_ASSET_USD_PRICES: Record<string, number> = {
+  BTC: 64072,
+  ETH: 1840.96,
+  LINK: 8.264,
+  SOL: 74.98,
+  TRX: 0.32365,
+  USDC: 1,
+  USDT: 1,
+};
+
 function authHeaders() {
   const token = accessToken();
   return {
@@ -60,6 +80,17 @@ export async function fetchWalletOverview(): Promise<WalletOverview> {
   return response.json();
 }
 
+export async function bootstrapWallets(): Promise<WalletOverview> {
+  const response = await fetch(`${API_BASE}/api/assets/wallets/bootstrap`, {
+    method: 'POST',
+    headers: authHeaders(),
+  });
+  if (!response.ok) {
+    throw new Error(`wallet bootstrap failed: ${response.status}`);
+  }
+  return response.json();
+}
+
 export async function fetchDeposits(): Promise<ChainDeposit[]> {
   const response = await fetch(`${API_BASE}/api/assets/deposits`, {
     headers: authHeaders(),
@@ -68,6 +99,41 @@ export async function fetchDeposits(): Promise<ChainDeposit[]> {
     throw new Error(`deposit request failed: ${response.status}`);
   }
   return response.json();
+}
+
+export async function fetchAssetUsdPrices(assets: string[]): Promise<Record<string, number>> {
+  const uniqueAssets = [...new Set(assets.map((asset) => asset.toUpperCase()))];
+  const prices = { ...DEFAULT_ASSET_USD_PRICES };
+  const marketAssets = uniqueAssets.filter((asset) => asset !== 'USDT');
+  const snapshots = await Promise.allSettled(
+    marketAssets.map((asset) => fetchMarketSnapshot(`${asset}-USDT`, 1)),
+  );
+  snapshots.forEach((result, index) => {
+    if (result.status !== 'fulfilled') {
+      return;
+    }
+    const midPrice = computeMarketStats(result.value).midPrice;
+    if (midPrice != null && Number.isFinite(midPrice) && midPrice > 0) {
+      prices[marketAssets[index]] = midPrice;
+    }
+  });
+  return prices;
+}
+
+export function walletUsdValue(assets: WalletAsset[], prices: Record<string, number>) {
+  return assets.reduce((sum, asset) => {
+    const balance = Number(asset.available) + Number(asset.frozen);
+    return sum + (Number.isFinite(balance) ? balance : 0) * (prices[asset.asset] ?? 0);
+  }, 0);
+}
+
+export async function fetchWalletValuation() {
+  const wallet = await fetchWalletOverview();
+  const prices = await fetchAssetUsdPrices(wallet.assets.map((asset) => asset.asset));
+  return {
+    totalUsd: walletUsdValue(wallet.assets, prices),
+    wallet,
+  };
 }
 
 export async function simulateDeposit(input: SimulateDepositInput): Promise<ChainDeposit> {

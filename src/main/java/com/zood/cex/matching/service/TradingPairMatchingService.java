@@ -129,6 +129,18 @@ public final class TradingPairMatchingService {
         return orderBook.findOpenOrder(orderId);
     }
 
+    public Optional<Order> findOrder(long orderId) {
+        return orderBook.findOrder(orderId);
+    }
+
+    public List<Long> openOrderIdsForUser(String userId) {
+        return orderBook.openOrderIdsForUser(userId);
+    }
+
+    public List<Order> ordersForUser(String userId) {
+        return orderBook.ordersForUser(userId);
+    }
+
     private void rememberTrade(Trade trade) {
         synchronized (recentTrades) {
             recentTrades.addFirst(trade);

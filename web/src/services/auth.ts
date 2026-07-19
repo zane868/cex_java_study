@@ -1,26 +1,93 @@
-const SUPABASE_URL = 'https://gmfuorleragagsqbkajh.supabase.co';
+import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js';
+
 const SESSION_KEY = 'youtiao.supabase.session';
+const SUPABASE_STORAGE_KEY = 'youtiao.supabase.auth';
+const AUTH_STATE_EVENT = 'youtiao:auth-state-change';
+const AUTH_NEXT_KEY = 'youtiao.supabase.auth-next';
+
+type AuthConfig = {
+  supabaseUrl: string;
+  publishableKey: string;
+};
 
 export type SupabaseSession = {
   accessToken: string;
   expiresAt?: number;
 };
 
-export function handleSupabaseCallback() {
-  if (!window.location.hash.includes('access_token=')) {
-    return;
+let clientPromise: Promise<SupabaseClient> | null = null;
+let authListenerRegistered = false;
+
+async function authConfig(): Promise<AuthConfig> {
+  const response = await fetch('/api/auth/config', { cache: 'no-store' });
+  if (!response.ok) {
+    throw new Error(`Supabase 登录配置不可用：${response.status}`);
   }
-  const params = new URLSearchParams(window.location.hash.slice(1));
-  const accessToken = params.get('access_token');
-  const expiresIn = Number(params.get('expires_in') || '0');
-  if (accessToken) {
-    const session: SupabaseSession = {
-      accessToken,
-      expiresAt: expiresIn > 0 ? Date.now() + expiresIn * 1000 : undefined,
+  const config = (await response.json()) as AuthConfig;
+  if (!config.supabaseUrl || !config.publishableKey) {
+    throw new Error('Supabase 登录配置不完整');
+  }
+  return config;
+}
+
+async function supabaseClient() {
+  if (!clientPromise) {
+    clientPromise = authConfig().then((config) => createClient(config.supabaseUrl, config.publishableKey, {
+      auth: {
+        flowType: 'pkce',
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: false,
+        storageKey: SUPABASE_STORAGE_KEY,
+      },
+    }));
+  }
+  const client = await clientPromise;
+  if (!authListenerRegistered) {
+    authListenerRegistered = true;
+    client.auth.onAuthStateChange((_event, session) => {
+      persistSession(session);
+    });
+  }
+  return client;
+}
+
+function persistSession(session: Session | null) {
+  if (!session) {
+    window.localStorage.removeItem(SESSION_KEY);
+  } else {
+    const cached: SupabaseSession = {
+      accessToken: session.access_token,
+      expiresAt: session.expires_at ? session.expires_at * 1000 : undefined,
     };
-    window.localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-    window.history.replaceState(null, document.title, window.location.pathname + window.location.search);
+    window.localStorage.setItem(SESSION_KEY, JSON.stringify(cached));
   }
+  window.dispatchEvent(new Event(AUTH_STATE_EVENT));
+}
+
+export async function initializeSupabaseAuth() {
+  const client = await supabaseClient();
+  const code = new URLSearchParams(window.location.search).get('code');
+  if (code) {
+    const { data, error } = await client.auth.exchangeCodeForSession(code);
+    if (error) {
+      throw error;
+    }
+    persistSession(data.session);
+    return data.session;
+  }
+
+  const { data, error } = await client.auth.getSession();
+  if (error) {
+    throw error;
+  }
+  persistSession(data.session);
+  return data.session;
+}
+
+// 兼容旧页面调用；OAuth 回调处理现在由 initializeSupabaseAuth 的 PKCE 流程完成。
+export function handleSupabaseCallback() {
+  return initializeSupabaseAuth();
 }
 
 export function currentSession(): SupabaseSession | null {
@@ -28,12 +95,17 @@ export function currentSession(): SupabaseSession | null {
   if (!raw) {
     return null;
   }
-  const session = JSON.parse(raw) as SupabaseSession;
-  if (session.expiresAt && Date.now() >= session.expiresAt) {
+  try {
+    const session = JSON.parse(raw) as SupabaseSession;
+    if (!session.accessToken || (session.expiresAt && Date.now() >= session.expiresAt)) {
+      window.localStorage.removeItem(SESSION_KEY);
+      return null;
+    }
+    return session;
+  } catch {
     window.localStorage.removeItem(SESSION_KEY);
     return null;
   }
-  return session;
 }
 
 export function accessToken() {
@@ -58,7 +130,8 @@ function decodeJwtPayload(token: string): Record<string, unknown> | null {
     if (!base64) {
       return null;
     }
-    const binary = atob(base64);
+    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=');
+    const binary = atob(padded);
     const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
     return JSON.parse(new TextDecoder('utf-8').decode(bytes));
   } catch {
@@ -115,14 +188,37 @@ export function userDisplayId(userId: string) {
   return userId.replace(/-/g, '').slice(0, 8);
 }
 
-export function signInWithSupabase() {
-  const redirectTo = `${window.location.origin}${window.location.pathname}${window.location.search}`;
-  const url = new URL(`${SUPABASE_URL}/auth/v1/authorize`);
-  url.searchParams.set('provider', 'github');
-  url.searchParams.set('redirect_to', redirectTo);
-  window.location.href = url.toString();
+export async function signInWithSupabase() {
+  const client = await supabaseClient();
+  const next = `${window.location.pathname}${window.location.search}`;
+  window.sessionStorage.setItem(AUTH_NEXT_KEY, next.startsWith('/auth/callback') ? '/trade' : next);
+  const { error } = await client.auth.signInWithOAuth({
+    provider: 'github',
+    options: {
+      redirectTo: `${window.location.origin}/auth/callback`,
+    },
+  });
+  if (error) {
+    throw error;
+  }
 }
 
-export function signOut() {
-  window.localStorage.removeItem(SESSION_KEY);
+export function consumeAuthNext() {
+  const next = window.sessionStorage.getItem(AUTH_NEXT_KEY) || '/trade';
+  window.sessionStorage.removeItem(AUTH_NEXT_KEY);
+  return next.startsWith('/') && !next.startsWith('//') ? next : '/trade';
+}
+
+export async function signOut() {
+  try {
+    const client = await supabaseClient();
+    await client.auth.signOut();
+  } finally {
+    persistSession(null);
+  }
+}
+
+export function subscribeAuthState(listener: () => void) {
+  window.addEventListener(AUTH_STATE_EVENT, listener);
+  return () => window.removeEventListener(AUTH_STATE_EVENT, listener);
 }

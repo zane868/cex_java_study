@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { signInWithSupabase, type SessionUser, userDisplayId, userInitial } from '@/services/auth';
+import { fetchWalletValuation } from '@/services/assets';
 
 type GateUserMenuProps = {
   user: SessionUser;
@@ -36,6 +37,10 @@ export function GateUserMenu({
 }: GateUserMenuProps) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [assetLabel, setAssetLabel] = useState(totalAssets);
+  const [volumeLabel, setVolumeLabel] = useState(volume30d);
+  const [assetLoading, setAssetLoading] = useState(false);
+  const [notice, setNotice] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
   const uid = userDisplayId(user.id);
 
@@ -49,6 +54,55 @@ export function GateUserMenu({
     return () => document.removeEventListener('mousedown', handleClick);
   }, []);
 
+  useEffect(() => {
+    if (!open) {
+      return undefined;
+    }
+    let active = true;
+    setAssetLoading(true);
+    fetchWalletValuation()
+      .then(({ totalUsd, wallet }) => {
+        if (active) {
+          setAssetLabel(`${totalUsd.toLocaleString(undefined, {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })} USD`);
+          const volume = Number(wallet.volume30dUsd);
+          setVolumeLabel(`${(Number.isFinite(volume) ? volume : 0).toLocaleString(undefined, {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })} USD`);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setAssetLabel('-- USD');
+          setVolumeLabel('-- USD');
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setAssetLoading(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) {
+      return undefined;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [open]);
+
   const copyUid = async () => {
     try {
       await navigator.clipboard.writeText(user.id);
@@ -60,7 +114,13 @@ export function GateUserMenu({
   };
 
   const handleMenuClick = (id: (typeof menuItems)[number]['id']) => {
-    setOpen(false);
+    const item = menuItems.find((entry) => entry.id === id);
+    if (id === 'overview') {
+      setOpen(false);
+      return;
+    }
+    setNotice(`${item?.label ?? '该功能'}暂未开放`);
+    window.setTimeout(() => setNotice(''), 1800);
   };
 
   return (
@@ -90,7 +150,7 @@ export function GateUserMenu({
       </button>
 
       {open && (
-        <div className="gate-user-dropdown">
+        <div className="gate-user-dropdown" role="menu" aria-label="账户菜单">
           <div className="gate-user-card">
             {user.avatarUrl ? (
               <img className="gate-user-card-avatar" src={user.avatarUrl} alt={user.name} referrerPolicy="no-referrer" />
@@ -110,11 +170,11 @@ export function GateUserMenu({
           <div className="gate-user-stats">
             <div>
               <span>最近 30 天交易量</span>
-              <strong>{volume30d}</strong>
+              <strong className={assetLoading ? 'loading' : ''}>{assetLoading ? '计算中…' : volumeLabel}</strong>
             </div>
             <div>
               <span>总资产</span>
-              <strong>{totalAssets}</strong>
+              <strong className={assetLoading ? 'loading' : ''}>{assetLoading ? '计算中…' : assetLabel}</strong>
             </div>
           </div>
 
@@ -156,6 +216,8 @@ export function GateUserMenu({
               );
             })}
           </div>
+
+          {notice && <div className="gate-user-menu-notice" role="status">{notice}</div>}
 
           <button
             className="gate-logout-btn"

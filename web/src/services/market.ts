@@ -10,6 +10,18 @@ export type Pair = {
   liquidity: string;
 };
 
+export type TradeMarket = {
+  symbol: string;
+  compactSymbol: string;
+  base: string;
+  quote: string;
+  logo: string;
+  priceDigits: number;
+  quantityDigits: number;
+  availableBase: number;
+  defaultQuantity: string;
+};
+
 export type BookRow = {
   price: string;
   amount: string;
@@ -43,6 +55,19 @@ export type MarketStats = {
   spread: number | null;
 };
 
+export type PublicMarketTicker = {
+  symbol: string;
+  lastPrice: number;
+  open24h: number;
+  high24h: number;
+  low24h: number;
+  volumeBase: number;
+  volumeQuote: number;
+  changePercent: number;
+  exchangeTimestamp: string;
+  source: 'OKX_PUBLIC_SPOT_TICKER';
+};
+
 export type SubmitOrderInput = {
   userId?: string;
   symbol: string;
@@ -64,16 +89,98 @@ export type SubmitOrderResponse = {
     filledQuantity: string;
     remainingQuantity: string;
     status: string;
+    createdAt: string;
   };
   internalTrades: number;
   externalExecutions: number;
 };
 
+export type UserOrder = SubmitOrderResponse['order'] & {
+  clientOrderId: string;
+  userId: string;
+};
+
+export type UserOrderFilters = {
+  limit?: number;
+  side?: 'BUY' | 'SELL';
+  state?: 'ALL' | 'OPEN' | 'HISTORY';
+  symbol?: string;
+  type?: 'LIMIT' | 'MARKET';
+};
+
 export type RecentTrade = {
+  tradeId: number;
   price: string;
   amount: string;
   time: string;
   side: 'buy' | 'sell';
+};
+
+export type DemoMarketMakerStatus = {
+  enabled: boolean;
+  running: boolean;
+  symbol: string;
+  source: string;
+  referenceInstrument: string;
+  referencePrice: string | null;
+  lastQuoteAt: string | null;
+  lastRefreshAt: string | null;
+  lastError: string | null;
+  depthLevels: number;
+  restingOrders: number;
+  cycle: number;
+};
+
+export type SpotPosition = {
+  asset: string;
+  chain: string;
+  network: string;
+  available: string;
+  frozen: string;
+  updatedAt: string;
+};
+
+export type ActivityOrder = {
+  clientOrderId: string;
+  symbol: string;
+  side: 'BUY' | 'SELL';
+  lockedAsset: string;
+  reservedAmount: string;
+  remainingAmount: string;
+  filledQuantity: string;
+  filledQuote: string;
+  status: 'OPEN' | 'FILLED' | 'RELEASED';
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type SettlementTrade = {
+  settlementKey: string;
+  clientOrderId: string;
+  symbol: string;
+  side: 'BUY' | 'SELL';
+  liquidityRole: 'MAKER' | 'TAKER';
+  price: string;
+  quantity: string;
+  baseDelta: string;
+  quoteDelta: string;
+  createdAt: string;
+};
+
+export type FundFlow = {
+  type: 'DEPOSIT' | 'TRADE_BASE' | 'TRADE_QUOTE';
+  asset: string;
+  amount: string;
+  reference: string;
+  status: string;
+  createdAt: string;
+};
+
+export type TradingActivity = {
+  positions: SpotPosition[];
+  orders: ActivityOrder[];
+  trades: SettlementTrade[];
+  fundFlows: FundFlow[];
 };
 
 export type AssetRow = {
@@ -92,17 +199,18 @@ export type WalletStep = {
   state: 'done' | 'active' | 'idle';
 };
 
-export type OpenOrder = {
-  symbol: string;
-  side: '买入' | '卖出';
-  price: string;
-  amount: string;
-  filled: string;
-  status: string;
-};
-
 export const API_BASE = '';
-export const ACTIVE_SYMBOL = 'ETH-USDT';
+export const DEFAULT_TRADE_SYMBOL = 'ETH-USDT';
+export const ACTIVE_SYMBOL = DEFAULT_TRADE_SYMBOL;
+
+export const tradeMarkets: TradeMarket[] = [
+  { symbol: 'ETH-USDT', compactSymbol: 'ETHUSDT', base: 'ETH', quote: 'USDT', logo: '/coins/eth.png', priceDigits: 2, quantityDigits: 4, availableBase: 8.32, defaultQuantity: '1.25' },
+  { symbol: 'BTC-USDT', compactSymbol: 'BTCUSDT', base: 'BTC', quote: 'USDT', logo: '/coins/btc.png', priceDigits: 2, quantityDigits: 6, availableBase: 0.42, defaultQuantity: '0.02' },
+  { symbol: 'SOL-USDT', compactSymbol: 'SOLUSDT', base: 'SOL', quote: 'USDT', logo: '/coins/sol.png', priceDigits: 2, quantityDigits: 4, availableBase: 126.45, defaultQuantity: '10' },
+  { symbol: 'TRX-USDT', compactSymbol: 'TRXUSDT', base: 'TRX', quote: 'USDT', logo: '/coins/trx.png', priceDigits: 5, quantityDigits: 2, availableBase: 84200, defaultQuantity: '1000' },
+  { symbol: 'LINK-USDT', compactSymbol: 'LINKUSDT', base: 'LINK', quote: 'USDT', logo: '/coins/link.svg', priceDigits: 4, quantityDigits: 3, availableBase: 320, defaultQuantity: '25' },
+  { symbol: 'USDC-USDT', compactSymbol: 'USDCUSDT', base: 'USDC', quote: 'USDT', logo: '/coins/usdc.svg', priceDigits: 4, quantityDigits: 2, availableBase: 4260, defaultQuantity: '500' },
+];
 
 export async function fetchMarketSnapshot(symbol = 'ETH-USDT', depth = 10): Promise<MarketSnapshot> {
   const response = await fetch(`${API_BASE}/api/market/snapshot?symbol=${encodeURIComponent(symbol)}&depth=${depth}`);
@@ -120,19 +228,118 @@ export async function fetchRecentTrades(symbol = 'ETH-USDT', limit = 20): Promis
   return response.json();
 }
 
+export async function fetchDemoMarketMakerStatus(symbol = DEFAULT_TRADE_SYMBOL): Promise<DemoMarketMakerStatus> {
+  const response = await fetch(`${API_BASE}/api/market/demo-market-maker?symbol=${encodeURIComponent(symbol)}`);
+  if (!response.ok) {
+    throw new Error(`market maker status request failed: ${response.status}`);
+  }
+  return response.json();
+}
+
+export async function fetchDemoMarketMakerStatuses(): Promise<DemoMarketMakerStatus[]> {
+  const response = await fetch(`${API_BASE}/api/market/demo-market-makers`);
+  if (!response.ok) {
+    throw new Error(`market maker statuses request failed: ${response.status}`);
+  }
+  return response.json();
+}
+
+export async function fetchPublicMarketTickers(
+  symbols: string[],
+  signal?: AbortSignal,
+): Promise<PublicMarketTicker[]> {
+  const response = await fetch(
+    `${API_BASE}/api/market/tickers?symbols=${encodeURIComponent(symbols.join(','))}`,
+    { signal },
+  );
+  if (!response.ok) {
+    throw new Error(`public market tickers request failed: ${response.status}`);
+  }
+  return response.json();
+}
+
 export async function submitOrder(input: SubmitOrderInput): Promise<SubmitOrderResponse> {
+  const token = accessToken();
   const response = await fetch(`${API_BASE}/api/orders`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      ...(accessToken() ? { Authorization: `Bearer ${accessToken()}` } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: JSON.stringify(input),
   });
   if (!response.ok) {
     const text = await response.text();
-    throw new Error(text || `submit order failed: ${response.status}`);
+    let message = text;
+    try {
+      const error = JSON.parse(text) as { message?: string };
+      message = error.message ?? text;
+    } catch {
+      // Non-JSON responses (for example a proxy error) are still useful to surface verbatim.
+    }
+    throw new Error(message || `submit order failed: ${response.status}`);
   }
+  return response.json();
+}
+
+async function authenticatedRequest(url: string, init?: RequestInit) {
+  const token = accessToken();
+  if (!token) {
+    throw new Error('登录状态已失效，请重新登录');
+  }
+  const headers = new Headers(init?.headers);
+  if (init?.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  headers.set('Authorization', `Bearer ${token}`);
+  const response = await fetch(url, {
+    ...init,
+    headers,
+  });
+  if (!response.ok) {
+    const text = await response.text();
+    let message = text;
+    try {
+      const error = JSON.parse(text) as { message?: string };
+      message = error.message ?? text;
+    } catch {
+      // Keep a non-JSON proxy response as the fallback message.
+    }
+    throw new Error(message || `request failed: ${response.status}`);
+  }
+  return response;
+}
+
+export async function fetchUserOrders(filters: UserOrderFilters = {}): Promise<UserOrder[]> {
+  const params = new URLSearchParams();
+  params.set('state', filters.state ?? 'ALL');
+  params.set('limit', String(filters.limit ?? 200));
+  if (filters.symbol) params.set('symbol', filters.symbol);
+  if (filters.side) params.set('side', filters.side);
+  if (filters.type) params.set('type', filters.type);
+  const response = await authenticatedRequest(`${API_BASE}/api/orders?${params.toString()}`);
+  return response.json();
+}
+
+export async function fetchTradingActivity(symbol?: string, limit = 100): Promise<TradingActivity> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (symbol) params.set('symbol', symbol);
+  const response = await authenticatedRequest(`${API_BASE}/api/account/trading-activity?${params.toString()}`);
+  return response.json();
+}
+
+export async function cancelOrderByClientId(clientOrderId: string): Promise<void> {
+  await authenticatedRequest(
+    `${API_BASE}/api/orders/client/${encodeURIComponent(clientOrderId)}/cancel`,
+    { method: 'POST' },
+  );
+}
+
+export async function cancelUserOrder(symbol: string, orderId: number): Promise<UserOrder> {
+  const response = await authenticatedRequest(
+    `${API_BASE}/api/orders/${orderId}/cancel?symbol=${encodeURIComponent(symbol)}`,
+    { method: 'POST' },
+  );
   return response.json();
 }
 
@@ -159,7 +366,11 @@ export function computeMarketStats(snapshot: MarketSnapshot): MarketStats {
   };
 }
 
-export function snapshotToRows(levels: MarketSnapshot['bids'] | MarketSnapshot['asks']): BookRow[] {
+export function snapshotToRows(
+  levels: MarketSnapshot['bids'] | MarketSnapshot['asks'],
+  priceDigits = 8,
+  quantityDigits = 8,
+): BookRow[] {
   if (levels.length === 0) {
     return [];
   }
@@ -170,18 +381,19 @@ export function snapshotToRows(levels: MarketSnapshot['bids'] | MarketSnapshot['
     return {
       rawPrice,
       rawAmount,
-      price: formatPrice(rawPrice, 8),
-      amount: rawAmount.toLocaleString(undefined, { maximumFractionDigits: 8 }),
+      price: formatPrice(rawPrice, priceDigits),
+      amount: rawAmount.toLocaleString(undefined, { maximumFractionDigits: quantityDigits }),
       total: formatPrice(rawPrice * rawAmount, 2),
       depth: Math.max(8, Math.round((rawAmount / max) * 100)),
     };
   });
 }
 
-export function tradesToRows(trades: MarketTrade[]): RecentTrade[] {
+export function tradesToRows(trades: MarketTrade[], priceDigits = 8, quantityDigits = 8): RecentTrade[] {
   return trades.map((trade) => ({
-    price: formatPrice(Number(trade.price), 8),
-    amount: Number(trade.quantity).toLocaleString(undefined, { maximumFractionDigits: 8 }),
+    tradeId: trade.tradeId,
+    price: formatPrice(Number(trade.price), priceDigits),
+    amount: Number(trade.quantity).toLocaleString(undefined, { maximumFractionDigits: quantityDigits }),
     time: new Date(trade.tradedAt).toLocaleTimeString('zh-CN', { hour12: false }),
     side: trade.side === 'BUY' ? 'buy' : 'sell',
   }));
@@ -189,11 +401,11 @@ export function tradesToRows(trades: MarketTrade[]): RecentTrade[] {
 
 export const pairCatalog: Pair[] = [
   { symbol: 'ETH-USDT', base: 'ETH', quote: 'USDT', price: '--', change: '--', volume: '--', liquidity: 'Sepolia' },
-  { symbol: 'SOL-USDT', base: 'SOL', quote: 'USDT', price: '--', change: '未接入', volume: '--', liquidity: 'Solana Devnet' },
-  { symbol: 'TRX-USDT', base: 'TRX', quote: 'USDT', price: '--', change: '未接入', volume: '--', liquidity: 'Tron Nile' },
-  { symbol: 'USDT-USDC', base: 'USDT', quote: 'USDC', price: '--', change: '未接入', volume: '--', liquidity: 'Sepolia' },
-  { symbol: 'LINK-USDT', base: 'LINK', quote: 'USDT', price: '--', change: '未接入', volume: '--', liquidity: 'Sepolia' },
-  { symbol: 'USDT-TRX', base: 'USDT', quote: 'TRX', price: '--', change: '未接入', volume: '--', liquidity: 'Tron Nile' },
+  { symbol: 'BTC-USDT', base: 'BTC', quote: 'USDT', price: '--', change: '--', volume: '--', liquidity: 'OKX 参考行情' },
+  { symbol: 'SOL-USDT', base: 'SOL', quote: 'USDT', price: '--', change: '--', volume: '--', liquidity: 'Solana Devnet' },
+  { symbol: 'TRX-USDT', base: 'TRX', quote: 'USDT', price: '--', change: '--', volume: '--', liquidity: 'Tron Nile' },
+  { symbol: 'LINK-USDT', base: 'LINK', quote: 'USDT', price: '--', change: '--', volume: '--', liquidity: 'OKX 参考行情' },
+  { symbol: 'USDC-USDT', base: 'USDC', quote: 'USDT', price: '--', change: '--', volume: '--', liquidity: 'OKX 参考行情' },
 ];
 
 export const assets: AssetRow[] = [
@@ -210,10 +422,4 @@ export const walletSteps: WalletStep[] = [
   { label: '链上监听确认', value: 'Sepolia / Devnet / Nile', state: 'done' },
   { label: '资产入账', value: '可用余额更新', state: 'active' },
   { label: '下单冻结', value: '撮合前冻结', state: 'idle' },
-];
-
-export const openOrders: OpenOrder[] = [
-  { symbol: 'ETH-USDT', side: '买入', price: '3,410.00', amount: '2.0000', filled: '0.0000', status: '挂单中' },
-  { symbol: 'ETH-USDT', side: '卖出', price: '3,480.00', amount: '0.5000', filled: '0.1200', status: '部分成交' },
-  { symbol: 'USDT-USDC', side: '买入', price: '0.9998', amount: '2,000.00', filled: '0.00', status: '等待撮合' },
 ];
