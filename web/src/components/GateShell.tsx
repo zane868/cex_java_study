@@ -6,7 +6,7 @@ import type { SessionUser } from '@/services/auth';
 import '@/pages/trade-gate.css';
 import '@/global.css';
 
-export type GateNav = 'trade' | 'futures' | 'assets' | 'orders' | 'solana' | 'tron';
+export type GateNav = 'trade' | 'futures' | 'bridge' | 'assets' | 'orders' | 'solana' | 'tron';
 
 type GateShellProps = {
   activeNav: GateNav;
@@ -36,6 +36,9 @@ export function GateShell({ activeNav, children }: GateShellProps) {
           </Link>
           <Link className={activeNav === 'futures' ? 'active' : undefined} to="/futures">
             永续
+          </Link>
+          <Link className={activeNav === 'bridge' ? 'active' : undefined} to="/bridge">
+            跨链
           </Link>
           <Link className={activeNav === 'orders' ? 'active' : undefined} to="/orders">
             订单

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'umi';
 import {
   ArrowDownToLine,
+  ArrowLeftRight,
   Bot,
   Check,
   ChevronRight,
@@ -297,13 +298,14 @@ export function UnifiedAssetsPage({ initialChain }: UnifiedAssetsPageProps) {
             </Link>
           ))}
           <a className="asset-side-item" href="#deposit"><ArrowDownToLine size={17} />充值</a>
+          <Link className="asset-side-item" to="/bridge"><ArrowLeftRight size={17} />跨链桥</Link>
           <a className="asset-side-item" href="#deposit-history"><History size={17} />充值记录</a>
           <button className="asset-side-item disabled" type="button"><Bot size={17} />机器人账户<em>即将开放</em></button>
         </aside>
 
         <div className="asset-account-main">
           <section className="asset-upgrade-strip">
-            <div><ShieldCheck size={20} /><span>三链托管钱包已启用<small>私钥由后端加密保管 · 当前为测试网环境</small></span></div>
+            <div><ShieldCheck size={20} /><span>四链测试网资产已启用<small>私钥由后端加密保管 · 当前为测试网环境</small></span></div>
             <Link to="/orders">查看账户安全 <ChevronRight size={16} /></Link>
           </section>
 
@@ -358,7 +360,7 @@ export function UnifiedAssetsPage({ initialChain }: UnifiedAssetsPageProps) {
               ) : !loggedIn ? (
                 <div className="asset-login-empty">
                   <WalletCards size={30} />
-                  <strong>登录后查看现货账户与三链充值地址</strong>
+                  <strong>登录后查看现货账户与四链充值地址</strong>
                   <button onClick={() => signInWithSupabase()}>GitHub 授权登录</button>
                 </div>
               ) : assetGroups.length === 0 ? (
@@ -393,7 +395,7 @@ export function UnifiedAssetsPage({ initialChain }: UnifiedAssetsPageProps) {
             {!loggedIn ? (
               <div className="asset-login-empty deposit-login-empty">
                 <ArrowDownToLine size={30} />
-                <strong>登录后生成并查看三链托管充值地址</strong>
+                <strong>登录后生成并查看四链托管充值地址</strong>
                 <button onClick={() => signInWithSupabase()}>GitHub 授权登录</button>
               </div>
             ) : (

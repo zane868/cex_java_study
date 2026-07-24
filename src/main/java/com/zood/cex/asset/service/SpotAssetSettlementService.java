@@ -556,7 +556,7 @@ public class SpotAssetSettlementService implements SpotSettlementGateway {
         return new TradingPair(assets[0], assets[1]);
     }
 
-    private static AssetLocation assetLocation(String asset) {
+    static AssetLocation assetLocation(String asset) {
         return switch (asset.toUpperCase()) {
             case "SOL" -> new AssetLocation("SOL", "SOLANA", "DEVNET");
             case "TRX" -> new AssetLocation("TRX", "TRON", "NILE");
@@ -575,7 +575,7 @@ public class SpotAssetSettlementService implements SpotSettlementGateway {
     private record TradingPair(String baseAsset, String quoteAsset) {
     }
 
-    private record AssetLocation(String asset, String chain, String network) {
+    record AssetLocation(String asset, String chain, String network) {
     }
 
     private record Reservation(

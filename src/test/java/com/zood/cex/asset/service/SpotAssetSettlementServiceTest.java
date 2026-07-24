@@ -42,6 +42,16 @@ class SpotAssetSettlementServiceTest {
         );
     }
 
+    @Test
+    void keepsTrxSpotSettlementOnNileInsteadOfBridgeShasta() {
+        SpotAssetSettlementService.AssetLocation location =
+                SpotAssetSettlementService.assetLocation("TRX");
+
+        assertEquals("TRX", location.asset());
+        assertEquals("TRON", location.chain());
+        assertEquals("NILE", location.network());
+    }
+
     private static BigDecimal bd(String value) {
         return new BigDecimal(value);
     }

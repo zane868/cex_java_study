@@ -155,5 +155,7 @@ export const depositNetworks = [
   { asset: 'USDT', chain: 'EVM', network: 'SEPOLIA', label: 'USDT · Sepolia' },
   { asset: 'USDT', chain: 'EVM', network: 'BASE_SEPOLIA', label: 'USDT · Base Sepolia' },
   { asset: 'SOL', chain: 'SOLANA', network: 'DEVNET', label: 'SOL · Solana Devnet' },
+  { asset: 'USDT', chain: 'SOLANA', network: 'DEVNET', label: 'USDT · Solana Devnet' },
   { asset: 'TRX', chain: 'TRON', network: 'NILE', label: 'TRX · Tron Nile' },
+  { asset: 'USDT', chain: 'TRON', network: 'NILE', label: 'USDT · Tron Nile' },
 ];

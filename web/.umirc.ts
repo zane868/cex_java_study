@@ -17,6 +17,7 @@ export default defineConfig({
     { path: '/', component: '@/pages/index' },
     { path: '/trade', component: '@/pages/trade' },
     { path: '/futures', component: '@/pages/futures' },
+    { path: '/bridge', component: '@/pages/bridge' },
     { path: '/assets', component: '@/pages/assets' },
     { path: '/orders', component: '@/pages/orders' },
     { path: '/solana', component: '@/pages/solana' },

@@ -194,27 +194,29 @@ export default function HomePage() {
       </div>
 
       <header className="bm-header">
-        <Link className="bm-brand" to="/" aria-label="油条 CEX 首页">
-          <img src="/youtiao-cex-mark.png" alt="" />
-          <strong>油条</strong>
-          <em>CEX</em>
-        </Link>
-        <nav className="bm-nav" aria-label="主导航">
-          <Link to="/trade">买币</Link>
-          <Link to="/trade">行情</Link>
-          <Link to="/trade" className="bm-nav-featured">交易</Link>
-          <Link to="/orders">订单</Link>
-          <Link to="/assets">资产</Link>
-          <a href="#products">探索 <ChevronDown size={13} /></a>
-        </nav>
-        <div className="bm-header-tools">
-          <label className="bm-header-search">
-            <Search size={16} />
-            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索币种" aria-label="搜索币种" />
-          </label>
-          <button className="bm-tool-button" aria-label="通知"><Bell size={17} /></button>
-          <AuthHeaderActions loggedIn={loggedIn} user={user} onSignOut={handleSignOut} compact />
-          <Link className="bm-register" to="/trade">开始交易</Link>
+        <div className="bm-header-inner">
+          <Link className="bm-brand" to="/" aria-label="油条 CEX 首页">
+            <img src="/youtiao-cex-mark.png" alt="" />
+            <strong>油条</strong>
+            <em>CEX</em>
+          </Link>
+          <nav className="bm-nav" aria-label="主导航">
+            <Link to="/trade">买币</Link>
+            <Link to="/trade">行情</Link>
+            <Link to="/trade" className="bm-nav-featured">交易</Link>
+            <Link to="/orders">订单</Link>
+            <Link to="/assets">资产</Link>
+            <a href="#products">探索 <ChevronDown size={13} /></a>
+          </nav>
+          <div className="bm-header-tools">
+            <label className="bm-header-search">
+              <Search size={17} />
+              <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索币种" aria-label="搜索币种" />
+            </label>
+            <button className="bm-tool-button" aria-label="通知"><Bell size={18} /></button>
+            <AuthHeaderActions loggedIn={loggedIn} user={user} onSignOut={handleSignOut} compact />
+            <Link className="bm-register" to="/trade">开始交易</Link>
+          </div>
         </div>
       </header>
 
@@ -228,7 +230,7 @@ export default function HomePage() {
             <Link className="bm-secondary-cta" to="/assets">查看测试网资产</Link>
           </div>
           <div className="bm-trust-row">
-            <span><CheckCircle2 size={15} /> 三条测试网络</span>
+            <span><CheckCircle2 size={15} /> 四条测试网络</span>
             <span><CheckCircle2 size={15} /> 实时订单簿</span>
             <span><CheckCircle2 size={15} /> GitHub 安全登录</span>
           </div>
@@ -267,7 +269,7 @@ export default function HomePage() {
       </section>
 
       <section className="bm-stat-band" aria-label="平台能力">
-        <div><strong>3</strong><span>支持测试网络</span></div>
+        <div><strong>4</strong><span>支持测试网络</span></div>
         <div><strong>4</strong><span>核心测试资产</span></div>
         <div><strong>5s</strong><span>行情轮询间隔</span></div>
         <div><strong>7 × 24</strong><span>本地学习环境</span></div>

@@ -436,7 +436,9 @@ public class ChainDepositService {
                 new SupportedDepositAsset("USDT", "EVM", "SEPOLIA"),
                 new SupportedDepositAsset("USDT", "EVM", "BASE_SEPOLIA"),
                 new SupportedDepositAsset("SOL", "SOLANA", "DEVNET"),
-                new SupportedDepositAsset("TRX", "TRON", "NILE")
+                new SupportedDepositAsset("USDT", "SOLANA", "DEVNET"),
+                new SupportedDepositAsset("TRX", "TRON", "NILE"),
+                new SupportedDepositAsset("USDT", "TRON", "NILE")
         );
     }
 

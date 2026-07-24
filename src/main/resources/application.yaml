@@ -209,6 +209,22 @@ app:
     tron-rpc-max-attempts: ${TRON_RPC_MAX_ATTEMPTS:2}
     poll-interval-ms: ${CHAIN_SCANNER_POLL_INTERVAL_MS:15000}
 
+  bridge:
+    layerzero:
+      # 真实链上桥使用 LayerZero V2 OFT；工作目录必须包含锁定依赖、合约 ABI 和签名 CLI。
+      working-directory: ${LAYERZERO_OFT_WORKING_DIRECTORY:contracts/layerzero-oft}
+      pnpm-command: ${LAYERZERO_PNPM_COMMAND:pnpm}
+      # 测试机可直接执行预打包的单文件 signer，避免安装完整的 LayerZero 开发依赖。
+      node-command: ${LAYERZERO_NODE_COMMAND:}
+      bundled-script: ${LAYERZERO_BUNDLED_SCRIPT:runtime/youtiao-bridge-cli.cjs}
+      process-timeout-seconds: ${LAYERZERO_SIGNER_TIMEOUT_SECONDS:120}
+      # 官方 LayerZero Scan Testnet API 提供 source / DVN / destination 三阶段状态。
+      scan-api-url: ${LAYERZERO_SCAN_API_URL:https://scan-testnet.layerzero-api.com/v1}
+      scan-timeout-seconds: ${LAYERZERO_SCAN_TIMEOUT_SECONDS:15}
+      status-poll-interval-ms: ${LAYERZERO_STATUS_POLL_INTERVAL_MS:15000}
+      # LayerZero 的 Tron Testnet EndpointV2 部署在 Shasta；Nile 仍仅用于充值扫描。
+      tron-shasta-rpc-url: ${LAYERZERO_TRON_SHASTA_RPC_URL:https://api.shasta.trongrid.io/jsonrpc}
+
   wukongim:
     # WuKongIM WebSocket 客户端地址。浏览器页面直接订阅行情频道。
     websocket-url: ${WUKONGIM_WS_URL:wss://im.zood.work/ws}
