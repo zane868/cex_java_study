@@ -7,6 +7,9 @@
 
 这是一个中心化交易所现货撮合教学项目。后端使用 Spring Boot + PostgreSQL/Supabase，前端使用 UmiJS/React，重点演示 **现货撮合、订单簿、余额冻结、链上充值、RabbitMQ 事件投递、WAL 恢复和行情推送** 这些 CEX 核心链路。
 
+测试环境：[https://cex.zood.work/](https://cex.zood.work/)
+
+
 项目不是交易所生产系统，但代码尽量按真实业务边界组织：撮合结果要确定，账本变化要可追踪，链上充值要幂等，前端登录态由 Supabase Auth 承担。
 
 ## 项目愿景
